@@ -1,5 +1,8 @@
 """Manage a user's transactions through the authenticated Supabase client."""
 
+import csv
+import io
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -25,6 +28,12 @@ MAX_AMOUNT = Decimal("9999999999.99")
 PAGE_SIZE = 1000
 
 EDITABLE_FIELDS = {"transaction_date", "description", "amount", "type", "category"}
+
+CSV_COLUMNS = ["date", "description", "amount", "type", "category"]
+IMPORT_BATCH_SIZE = 500
+# Plain digits, or with correctly placed thousands commas; at most 2 decimals.
+AMOUNT_PATTERN = re.compile(r"([0-9]+|[0-9]{1,3}(,[0-9]{3})+)(\.[0-9]{1,2})?")
+DATE_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _check_category(type: str, category: str) -> None:
@@ -109,16 +118,31 @@ def delete_transaction(client, transaction_id: str) -> None:
         raise LookupError("That transaction was not found.")
 
 
-def list_transactions(client, user_id: str) -> list[dict]:
-    """Return all of the user's transactions, most recent first."""
+def list_transactions(
+    client,
+    user_id: str,
+    *,
+    type: str | None = None,
+    start: date | None = None,
+    before: date | None = None,
+) -> list[dict]:
+    """Return the user's transactions, most recent first.
+
+    Optionally only one type, and only dates from "start" up to but not
+    including "before".
+    """
     rows: list[dict] = []
     while True:
         # Supabase caps how many rows one request returns, so read in pages.
+        query = client.table("transactions").select("*").eq("user_id", user_id)
+        if type:
+            query = query.eq("type", type)
+        if start:
+            query = query.gte("transaction_date", start.isoformat())
+        if before:
+            query = query.lt("transaction_date", before.isoformat())
         batch = (
-            client.table("transactions")
-            .select("*")
-            .eq("user_id", user_id)
-            .order("transaction_date", desc=True)
+            query.order("transaction_date", desc=True)
             .order("created_at", desc=True)
             .order("id")
             .range(len(rows), len(rows) + PAGE_SIZE - 1)
@@ -128,3 +152,134 @@ def list_transactions(client, user_id: str) -> list[dict]:
         if not batch:
             return rows
         rows.extend(batch)
+
+
+def _parse_csv_row(values: dict) -> dict:
+    """Validate one CSV row. Raises ValueError listing everything wrong with it."""
+    problems = []
+
+    text = values["date"]
+    transaction_date = None
+    try:
+        if not DATE_PATTERN.fullmatch(text):
+            raise ValueError
+        transaction_date = date.fromisoformat(text).isoformat()
+    except ValueError:
+        problems.append("date must be a real date written as YYYY-MM-DD")
+
+    amount = None
+    if AMOUNT_PATTERN.fullmatch(values["amount"]):
+        number = Decimal(values["amount"].replace(",", ""))
+        if 0 < number <= MAX_AMOUNT:
+            amount = str(number.quantize(Decimal("0.01")))
+    if amount is None:
+        problems.append("amount must be a number above 0 with at most 2 decimals")
+
+    kind = values["type"].lower()
+    category = None
+    if kind not in CATEGORIES:
+        problems.append("type must be income or expense")
+    else:
+        wanted = values["category"].lower()
+        category = next((c for c in CATEGORIES[kind] if c.lower() == wanted), None)
+        if category is None:
+            problems.append(f"'{values['category']}' is not an {kind} category")
+
+    if "\x00" in values["description"]:
+        problems.append("description contains an invalid character")
+
+    if problems:
+        raise ValueError("; ".join(problems))
+    return {
+        "transaction_date": transaction_date,
+        "description": _clean_description(values["description"]),
+        "amount": amount,
+        "type": kind,
+        "category": category,
+    }
+
+
+def parse_transaction_csv(file) -> tuple[list[dict], list[dict]]:
+    """Read an uploaded CSV file and validate each row.
+
+    The first line must name these columns (any order, capitals ignored,
+    other columns are ignored):
+
+        date         YYYY-MM-DD, for example 2026-12-01
+        description  any text; may be empty
+        amount       above 0, at most 2 decimals; 1,234.50 is allowed if quoted
+        type         income or expense
+        category     one of that type's categories in CATEGORIES
+
+    Returns (valid_rows, error_rows). Each error row has "line", "reason" and
+    the original values. Raises ValueError if the file as a whole is unusable.
+    """
+    file.seek(0)
+    try:
+        text = file.read().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("The file is not UTF-8. Save it as 'CSV UTF-8'.") from None
+
+    reader = csv.reader(io.StringIO(text, newline=""))
+    valid: list[dict] = []
+    errors: list[dict] = []
+    try:
+        header = [name.strip().lower() for name in next(reader, [])]
+        missing = [name for name in CSV_COLUMNS if name not in header]
+        if missing:
+            raise ValueError(f"Missing column(s): {', '.join(missing)}.")
+        if any(header.count(name) > 1 for name in CSV_COLUMNS):
+            raise ValueError("A column name appears more than once.")
+
+        for cells in reader:
+            if not any(cell.strip() for cell in cells):
+                continue  # blank line
+            row = dict(zip(header, (cell.strip() for cell in cells)))
+            values = {name: row.get(name, "") for name in CSV_COLUMNS}
+            try:
+                if len(cells) != len(header):
+                    raise ValueError(
+                        "wrong number of values (put text containing commas in quotes)"
+                    )
+                valid.append(_parse_csv_row(values))
+            except ValueError as error:
+                errors.append(
+                    {"line": reader.line_num, "reason": str(error), **values}
+                )
+    except csv.Error as error:
+        raise ValueError(f"Could not read the CSV: {error}.") from None
+
+    return valid, errors
+
+
+def _duplicate_key(row: dict) -> tuple:
+    amount = Decimal(str(row["amount"])).quantize(Decimal("0.01"))
+    return row["transaction_date"], row["description"] or "", amount
+
+
+def split_duplicates(
+    client, user_id: str, rows: list[dict]
+) -> tuple[list[dict], list[dict]]:
+    """Split rows into (new, already saved).
+
+    A row is a duplicate if a saved transaction has exactly the same date,
+    description and amount. Rows are only compared with what is already saved,
+    so two identical rows within one file are both treated as new.
+    """
+    saved = {_duplicate_key(row) for row in list_transactions(client, user_id)}
+    new = [row for row in rows if _duplicate_key(row) not in saved]
+    duplicates = [row for row in rows if _duplicate_key(row) in saved]
+    return new, duplicates
+
+
+def import_transactions(client, user_id: str, rows: list[dict]) -> dict:
+    """Insert parsed CSV rows, skipping duplicates.
+
+    Returns {"imported": count, "skipped": count}.
+    """
+    new, duplicates = split_duplicates(client, user_id, rows)
+    records = [{**row, "user_id": user_id, "source": "csv"} for row in new]
+    for start in range(0, len(records), IMPORT_BATCH_SIZE):
+        batch = records[start : start + IMPORT_BATCH_SIZE]
+        client.table("transactions").insert(batch).execute()
+    return {"imported": len(records), "skipped": len(duplicates)}

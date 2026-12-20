@@ -6,10 +6,14 @@ from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from services.transactions import (
     CATEGORIES,
+    CSV_COLUMNS,
     MAX_AMOUNT,
     add_transaction,
     delete_transaction,
+    import_transactions,
     list_transactions,
+    parse_transaction_csv,
+    split_duplicates,
     update_transaction,
 )
 
@@ -75,6 +79,95 @@ def add_section(client, user) -> None:
     else:
         st.session_state["transaction_added"] = True
         st.session_state["transaction_form_number"] = form_number + 1
+        st.rerun()
+
+
+def preview_table(rows: list[dict]) -> None:
+    st.dataframe(
+        [
+            {
+                "Date": row["transaction_date"],
+                "Description": row["description"] or "",
+                "Type": row["type"].capitalize(),
+                "Category": row["category"],
+                "Amount (₱)": f"{float(row['amount']):,.2f}",
+            }
+            for row in rows
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+
+def import_section(client, user) -> None:
+    st.subheader("Import from CSV")
+    st.caption(
+        f"Columns: {', '.join(CSV_COLUMNS)}. Dates as YYYY-MM-DD, type as income "
+        "or expense, and a category from that type's list."
+    )
+
+    summary = st.session_state.pop("import_summary", None)
+    if summary:
+        st.success(
+            f"Imported {summary['imported']}. "
+            f"Skipped as duplicates: {summary['skipped']}. "
+            f"Rows with errors: {summary['errors']}."
+        )
+
+    # A new key after each import empties the uploader.
+    upload_number = st.session_state.setdefault("upload_number", 0)
+    file = st.file_uploader("CSV file", type="csv", key=f"csv_{upload_number}")
+    if file is None:
+        return
+
+    try:
+        valid, errors = parse_transaction_csv(file)
+        new, duplicates = split_duplicates(client, user.id, valid)
+    except ValueError as error:
+        st.error(str(error))
+        return
+    except Exception as error:
+        st.error(f"Could not check the file: {error}")
+        return
+
+    if new:
+        st.write(f"**Will be imported ({len(new)})**")
+        preview_table(new)
+    if duplicates:
+        st.write(f"**Already saved, will be skipped ({len(duplicates)})**")
+        preview_table(duplicates)
+    if errors:
+        st.write(f"**Rows with errors, will not be imported ({len(errors)})**")
+        # The reasons are plain text so that long ones wrap instead of being cut off.
+        with st.container(height="content" if len(errors) <= 8 else 250):
+            for row in errors:
+                st.text(f"Line {row['line']}: {row['reason']}")
+        st.dataframe(
+            [
+                {
+                    "Line": row["line"],
+                    **{name.capitalize(): row[name] for name in CSV_COLUMNS},
+                }
+                for row in errors
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    if not new:
+        st.info("There is nothing new to import.")
+
+    if not st.button("Confirm import", key="confirm_import", disabled=not new):
+        return
+    try:
+        result = import_transactions(client, user.id, valid)
+    except Exception as error:
+        st.error(
+            f"The import stopped: {error}. Some rows may have been saved; "
+            "importing the same file again skips those."
+        )
+    else:
+        st.session_state["import_summary"] = {**result, "errors": len(errors)}
+        st.session_state["upload_number"] = upload_number + 1
         st.rerun()
 
 
@@ -279,6 +372,7 @@ if not user:
     st.stop()
 
 add_section(client, user)
+import_section(client, user)
 
 st.subheader("Your transactions")
 message = st.session_state.pop("row_message", None)
