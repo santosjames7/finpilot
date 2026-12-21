@@ -1,0 +1,18 @@
+# App-wide look. Colours are also used by app/styles.py; keep them in step.
+
+[theme]
+base = "light"
+primaryColor = "#10b981"            # teal: primary buttons, links, positive values
+backgroundColor = "#f5f7f6"         # off-white page
+secondaryBackgroundColor = "#eef2f0" # inputs, tabs, code blocks
+textColor = "#1f2937"
+borderColor = "#e5e7eb"
+showWidgetBorder = false
+font = "sans-serif"
+baseRadius = "12px"
+buttonRadius = "12px"
+headingFontWeights = 700
+
+[theme.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f7f6"

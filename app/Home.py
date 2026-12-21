@@ -10,8 +10,11 @@ from services.auth import (
     sign_in,
     sign_up,
 )
+from styles import apply_styles, card
 
 load_dotenv(ENV_FILE)
+st.set_page_config(page_title="FinPilot", layout="centered")
+apply_styles()
 
 
 def complete_login(client, response) -> None:
@@ -27,10 +30,10 @@ def complete_login(client, response) -> None:
 
 
 def auth_form(client, key: str, label: str, action) -> None:
-    with st.form(key):
+    with st.form(key, border=False):
         email = st.text_input("Email", key=f"{key}_email").strip()
         password = st.text_input("Password", type="password", key=f"{key}_password")
-        submitted = st.form_submit_button(label)
+        submitted = st.form_submit_button(label, type="primary", width="stretch")
 
     if not submitted:
         return
@@ -57,7 +60,11 @@ def auth_form(client, key: str, label: str, action) -> None:
         complete_login(client, response)
 
 
-st.title("FinPilot")
+st.markdown(
+    '<div class="brand"><div class="brand-name">Fin<span>Pilot</span></div>'
+    '<div class="brand-tagline">Your personal finance assistant and budget tracker</div></div>',
+    unsafe_allow_html=True,
+)
 
 try:
     client = get_supabase_client()
@@ -67,14 +74,17 @@ except Exception as error:
 
 user = current_user(client)
 
-if user:
-    st.text(f"Logged in as {user.email}")
-    if st.button("Log out"):
-        log_out()
-        st.rerun()
-else:
-    login_tab, register_tab = st.tabs(["Login", "Register"])
-    with login_tab:
-        auth_form(client, "login", "Login", sign_in)
-    with register_tab:
-        auth_form(client, "register", "Register", sign_up)
+# One narrow card in the middle of the page, not full width.
+_, middle, _ = st.columns([1, 3, 1])
+with middle, card("auth"):
+    if user:
+        st.text(f"Logged in as {user.email}")
+        if st.button("Log out", width="stretch"):
+            log_out()
+            st.rerun()
+    else:
+        login_tab, register_tab = st.tabs(["Login", "Register"])
+        with login_tab:
+            auth_form(client, "login", "Login", sign_in)
+        with register_tab:
+            auth_form(client, "register", "Register", sign_up)
