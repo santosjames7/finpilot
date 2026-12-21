@@ -244,8 +244,11 @@ Copy `.env.example` to `.env` for local runs, or use Streamlit's `secrets.toml` 
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_ANON_KEY` | Public client key, used for user-facing auth |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-side key for privileged operations, never exposed to the browser |
-| `LANGCHAIN_API_KEY` | LangSmith key (if used) |
-| `LANGCHAIN_TRACING_V2` | `true` to enable LangSmith tracing |
+| `LANGSMITH_TRACING` | `true` to enable LangSmith tracing |
+| `LANGSMITH_ENDPOINT` | LangSmith API URL; leave empty for the default |
+| `LANGSMITH_API_KEY` | LangSmith key (if used) |
+| `LANGSMITH_AGENT_ID` | Agent the traces belong to (lowercase letters, digits, hyphens) |
+| `LANGSMITH_AGENT_ENVIRONMENT` | `local`, `development`, `staging` or `production`; required with the agent ID |
 
 ### Run locally (to be confirmed)
 
