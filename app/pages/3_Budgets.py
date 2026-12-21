@@ -1,6 +1,5 @@
-import calendar
 from datetime import date
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 
 import streamlit as st
 
@@ -8,12 +7,9 @@ from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from services.budgets import delete_budget, get_budget_status, set_budget
 from services.transactions import EXPENSE_CATEGORIES, MAX_AMOUNT
+from ui import month_name, month_selector, percent_used, peso
 
 st.set_page_config(layout="wide")
-
-
-def peso(value: Decimal) -> str:
-    return f"{'-' if value < 0 else ''}₱{abs(value):,.2f}"
 
 
 def amount_input(value, key: str):
@@ -26,23 +22,6 @@ def amount_input(value, key: str):
         format="%.2f",
         key=key,
     )
-
-
-def month_selector() -> date:
-    today = date.today()
-    month_column, year_column = st.columns(2)
-    month = month_column.selectbox(
-        "Month",
-        range(1, 13),
-        index=today.month - 1,
-        format_func=lambda number: calendar.month_name[number],
-        key="budget_month",
-    )
-    years = list(range(today.year - 5, today.year + 3))
-    year = year_column.selectbox(
-        "Year", years, index=years.index(today.year), key="budget_year"
-    )
-    return date(year, month, 1)
 
 
 def start_action(action: str, budget_id: str) -> None:
@@ -119,8 +98,6 @@ def delete_panel(client, budget: dict) -> None:
 
 
 def budget_card(client, user, month: date, budget: dict) -> None:
-    # Rounded down, so 89.96% is not shown as 90.0% without a warning.
-    used = budget["utilization"].quantize(Decimal("0.1"), rounding=ROUND_DOWN)
     with st.container(border=True):
         title_column, edit_column, delete_column = st.columns([8, 1, 1])
         title_column.markdown(f"**{budget['category']}**")
@@ -148,7 +125,7 @@ def budget_card(client, user, month: date, budget: dict) -> None:
                 peso(budget["limit"]),
                 peso(budget["spent"]),
                 peso(budget["remaining"]),
-                f"{used:,}%",
+                percent_used(budget["utilization"]),
             ],
         ):
             column.caption(label)
@@ -185,10 +162,10 @@ if not user:
     st.info("Please log in on the Home page to see your budgets.")
     st.stop()
 
-month = month_selector()
+month = month_selector("budget")
 set_budget_section(client, user, month)
 
-st.subheader(f"Budgets for {calendar.month_name[month.month]} {month.year}")
+st.subheader(f"Budgets for {month_name(month)}")
 message = st.session_state.pop("budget_message", None)
 if message:
     st.success(message)

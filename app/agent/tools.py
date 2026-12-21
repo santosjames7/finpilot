@@ -1,0 +1,262 @@
+"""The FinPilot agent's finance tools.
+
+Security: get_finance_tools() binds the signed-in user's id and Supabase
+client to the tools by closure. Neither appears in a tool's input schema, so
+the model can never choose whose data a tool reads. Build the tools fresh for
+each request, after the user has been authenticated, with that user's client
+(never the service role key), so Row Level Security also applies.
+
+All figures come from the deterministic functions in app/services/. Money is
+returned as text with 2 decimals (for example "1234.50") so it stays exact.
+"""
+
+from datetime import date
+from decimal import ROUND_DOWN, Decimal
+from typing import Literal
+
+from langchain_core.tools import BaseTool, StructuredTool
+from pydantic import BaseModel, Field
+
+from services.budgets import get_budget_status, to_money
+from services.dashboard import compare_months, get_spending_by_category
+from services.savings import get_savings_opportunities
+from services.transactions import CATEGORIES, list_transactions
+
+MAX_LISTED_TRANSACTIONS = 50
+MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+TransactionType = Literal["income", "expense"]
+Category = Literal[tuple(CATEGORIES["expense"] + CATEGORIES["income"])]
+
+
+def _month_field(description: str):
+    return Field(description=description, pattern=MONTH_PATTERN, examples=["2026-12"])
+
+
+class TransactionsInput(BaseModel):
+    start_date: date | None = Field(
+        None, description="First date to include, YYYY-MM-DD. Omit for no lower limit."
+    )
+    end_date: date | None = Field(
+        None, description="Last date to include, YYYY-MM-DD. Omit for no upper limit."
+    )
+    category: Category | None = Field(None, description="Only this category.")
+    type: TransactionType | None = Field(None, description="Only income or only expenses.")
+
+
+class MonthInput(BaseModel):
+    month: str = _month_field("The month, as YYYY-MM.")
+
+
+class CompareInput(BaseModel):
+    month_a: str = _month_field("The earlier or baseline month, as YYYY-MM.")
+    month_b: str = _month_field("The month to compare against it, as YYYY-MM.")
+
+
+def _money(value: Decimal) -> str:
+    return f"{value:.2f}"
+
+
+def _percent(value: Decimal | None) -> float | None:
+    # Rounded down, matching the app, so 89.96% never reads as 90.0%.
+    if value is None:
+        return None
+    return float(value.quantize(Decimal("0.1"), rounding=ROUND_DOWN))
+
+
+def _to_month(text: str) -> date:
+    return date.fromisoformat(f"{text}-01")
+
+
+def _month_label(month: date) -> str:
+    return month.strftime("%Y-%m")
+
+
+def get_finance_tools(client, user_id: str) -> list[BaseTool]:
+    """Return the five finance tools, bound to this user and their client."""
+
+    def get_transactions(
+        start_date: date | None = None,
+        end_date: date | None = None,
+        category: str | None = None,
+        type: str | None = None,
+    ) -> dict:
+        if start_date and end_date and start_date > end_date:
+            return {"error": "start_date is after end_date."}
+        if category and type and category not in CATEGORIES[type]:
+            return {"error": f"'{category}' is not an {type} category."}
+        rows = list_transactions(
+            client, user_id, type=type, category=category, start=start_date, end=end_date
+        )
+        income = sum((to_money(r["amount"]) for r in rows if r["type"] == "income"), Decimal("0"))
+        expenses = sum((to_money(r["amount"]) for r in rows if r["type"] == "expense"), Decimal("0"))
+        return {
+            "filters": {
+                "start_date": start_date.isoformat() if start_date else None,
+                "end_date": end_date.isoformat() if end_date else None,
+                "category": category,
+                "type": type,
+            },
+            "transaction_count": len(rows),
+            "total_income": _money(income),
+            "total_expenses": _money(expenses),
+            "transactions": [
+                {
+                    "date": r["transaction_date"],
+                    "description": r["description"],
+                    "amount": _money(to_money(r["amount"])),
+                    "type": r["type"],
+                    "category": r["category"],
+                }
+                for r in rows[:MAX_LISTED_TRANSACTIONS]
+            ],
+            "truncated": len(rows) > MAX_LISTED_TRANSACTIONS,
+        }
+
+    def analyze_spending(month: str) -> dict:
+        spending = get_spending_by_category(client, user_id, _to_month(month))
+        total = sum(spending.values(), Decimal("0"))
+        return {
+            "month": month,
+            "total_expenses": _money(total),
+            "categories": [
+                {
+                    "category": name,
+                    "spent": _money(spent),
+                    "share_of_expenses_percent": _percent(spent * 100 / total),
+                }
+                for name, spent in spending.items()
+            ],
+        }
+
+    def get_budget_status_tool(month: str) -> dict:
+        budgets = get_budget_status(client, user_id, _to_month(month))
+        return {
+            "month": month,
+            "budget_count": len(budgets),
+            "budgets": [
+                {
+                    "category": b["category"],
+                    "limit": _money(b["limit"]),
+                    "spent": _money(b["spent"]),
+                    "remaining": _money(b["remaining"]),
+                    "utilization_percent": _percent(b["utilization"]),
+                    "status": b["status"],
+                }
+                for b in budgets
+            ],
+        }
+
+    def compare_monthly_spending(month_a: str, month_b: str) -> dict:
+        result = compare_months(client, user_id, _to_month(month_a), _to_month(month_b))
+
+        def change(item: dict) -> dict:
+            return {
+                "month_a": _money(item["a"]),
+                "month_b": _money(item["b"]),
+                "change": _money(item["change"]),
+                "change_percent": _percent(item["change_percent"]),
+            }
+
+        return {
+            "month_a": _month_label(result["month_a"]),
+            "month_b": _month_label(result["month_b"]),
+            "income": change(result["income"]),
+            "expenses": change(result["expenses"]),
+            "net_cash_flow": change(result["net"]),
+            "expense_categories": {
+                name: change(item) for name, item in result["categories"].items()
+            },
+        }
+
+    def generate_savings_plan(month: str) -> dict:
+        data = get_savings_opportunities(client, user_id, _to_month(month))
+        return {
+            "month": month,
+            "total_income": _money(data["income"]),
+            "total_expenses": _money(data["expenses"]),
+            "net_cash_flow": _money(data["net"]),
+            "budget_count": data["budget_count"],
+            "over_budget": [
+                {
+                    "category": b["category"],
+                    "limit": _money(b["limit"]),
+                    "spent": _money(b["spent"]),
+                    "over_by": _money(b["over_by"]),
+                    "utilization_percent": _percent(b["utilization"]),
+                }
+                for b in data["over_budget"]
+            ],
+            "near_limit": [
+                {
+                    "category": b["category"],
+                    "limit": _money(b["limit"]),
+                    "spent": _money(b["spent"]),
+                    "remaining": _money(b["remaining"]),
+                    "utilization_percent": _percent(b["utilization"]),
+                }
+                for b in data["near_limit"]
+            ],
+            "top_spending": [
+                {
+                    "category": c["category"],
+                    "spent": _money(c["spent"]),
+                    "share_of_expenses_percent": _percent(c["share_of_expenses"]),
+                    "budget_status": c["budget_status"],
+                }
+                for c in data["top_spending"]
+            ],
+        }
+
+    def make(func, name: str, schema: type[BaseModel], description: str) -> BaseTool:
+        return StructuredTool.from_function(
+            func=func,
+            name=name,
+            description=description,
+            args_schema=schema,
+            # Bad input from the model comes back to it as a message to fix,
+            # instead of crashing the run.
+            handle_validation_error=True,
+        )
+
+    return [
+        make(
+            get_transactions,
+            "get_transactions",
+            TransactionsInput,
+            "List the user's transactions, newest first, with optional date range, "
+            "category and type filters. Returns the count and income and expense "
+            f"totals of all matches, and at most {MAX_LISTED_TRANSACTIONS} rows.",
+        ),
+        make(
+            analyze_spending,
+            "analyze_spending",
+            MonthInput,
+            "Total expenses for a month and the amount spent per expense category, "
+            "largest first, with each category's share of the total.",
+        ),
+        make(
+            get_budget_status_tool,
+            "get_budget_status",
+            MonthInput,
+            "Each budget set for a month: limit, spent, remaining (negative when "
+            "over), utilization percent and status: ok, near (90-100% used) or "
+            "over (above 100%).",
+        ),
+        make(
+            compare_monthly_spending,
+            "compare_monthly_spending",
+            CompareInput,
+            "Compare income, expenses, net cash flow and spending per expense "
+            "category between two months. Changes are month_b minus month_a; "
+            "change_percent is null when month_a is zero.",
+        ),
+        make(
+            generate_savings_plan,
+            "generate_savings_plan",
+            MonthInput,
+            "The facts to base savings suggestions on for a month: totals, budgets "
+            "over their limit, budgets near their limit, and the top 3 spending "
+            "categories with their budget status. Returns data only, no advice.",
+        ),
+    ]

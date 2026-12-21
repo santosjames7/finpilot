@@ -123,13 +123,16 @@ def list_transactions(
     user_id: str,
     *,
     type: str | None = None,
+    category: str | None = None,
     start: date | None = None,
+    end: date | None = None,
     before: date | None = None,
 ) -> list[dict]:
     """Return the user's transactions, most recent first.
 
-    Optionally only one type, and only dates from "start" up to but not
-    including "before".
+    All filters are optional and applied in the database query:
+    type and category must match exactly; dates run from "start" up to and
+    including "end", and up to but not including "before".
     """
     rows: list[dict] = []
     while True:
@@ -137,8 +140,12 @@ def list_transactions(
         query = client.table("transactions").select("*").eq("user_id", user_id)
         if type:
             query = query.eq("type", type)
+        if category:
+            query = query.eq("category", category)
         if start:
             query = query.gte("transaction_date", start.isoformat())
+        if end:
+            query = query.lte("transaction_date", end.isoformat())
         if before:
             query = query.lt("transaction_date", before.isoformat())
         batch = (

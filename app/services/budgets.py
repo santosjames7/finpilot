@@ -17,13 +17,13 @@ def month_start(month: date) -> date:
     return month.replace(day=1)
 
 
-def _next_month(month: date) -> date:
+def next_month(month: date) -> date:
     if month.month == 12:
         return date(month.year + 1, 1, 1)
     return date(month.year, month.month + 1, 1)
 
 
-def _money(value) -> Decimal:
+def to_money(value) -> Decimal:
     return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
@@ -33,7 +33,7 @@ def set_budget(client, user_id: str, month: date, category: str, amount) -> None
         raise ValueError(f"'{category}' is not an expense category.")
     if amount is None:
         raise ValueError("Enter an amount.")
-    value = _money(amount)
+    value = to_money(amount)
     if not 0 < value <= MAX_AMOUNT:
         raise ValueError(f"Amount must be between 0.01 and {MAX_AMOUNT:,}.")
 
@@ -87,16 +87,16 @@ def get_budget_status(client, user_id: str, month: date) -> list[dict]:
         user_id,
         type="expense",
         start=first_day,
-        before=_next_month(first_day),
+        before=next_month(first_day),
     ):
         category = row["category"]
         spent_by_category[category] = spent_by_category.get(
             category, Decimal("0.00")
-        ) + _money(row["amount"])
+        ) + to_money(row["amount"])
 
     results = []
     for budget in budgets:
-        limit = _money(budget["amount"])
+        limit = to_money(budget["amount"])
         spent = spent_by_category.get(budget["category"], Decimal("0.00"))
         utilization = spent * 100 / limit
         if utilization > 100:
