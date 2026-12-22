@@ -4,7 +4,13 @@
 
 FinPilot combines a personal finance dashboard (transactions, budgets, charts) with an agentic AI assistant that answers questions about your money by calling backend tools against your real data, instead of guessing.
 
-> **Project status: planning.** Nothing below is implemented yet. Sections marked **(planned)** describe the intended design. Result tables are empty until we have real, measured numbers. This file is updated as the project progresses.
+> **Project status: core features built and deployed; evaluation in progress.**
+>
+> - **Built and tested:** Supabase sign-up and login, transactions (add, edit, delete, filters, CSV import), monthly budgets with warnings, the dashboard, and the AI assistant (five read-only tools, conversation memory, LangSmith traces with amounts and descriptions redacted). Tested with 55 automated tests that use a stand-in Supabase and a scripted model, plus manual runs of the agent against a real test account.
+> - **Deployed:** at the live URL below, on Streamlit Community Cloud.
+> - **In progress:** the evaluation results (the result tables below are still empty), writing up the prompt comparison here (its summary so far is in [`docs/evaluation.md`](docs/evaluation.md)), and the demo video.
+>
+> Some sections below are still marked **(planned)** and describe the original design; they are updated as each part is written up.
 
 | Item | Value |
 |---|---|
@@ -12,7 +18,7 @@ FinPilot combines a personal finance dashboard (transactions, budgets, charts) w
 | Agent pattern | Single tool-using agent (LangGraph) |
 | Model provider | Vocareum (OpenAI-compatible API) |
 | Default currency | PHP (₱) |
-| Live URL | _TBD after deployment_ |
+| Live URL | https://finpilot-jsantos.streamlit.app |
 | Demo video | _TBD_ |
 | Demo login | _TBD (only if access is protected)_ |
 
