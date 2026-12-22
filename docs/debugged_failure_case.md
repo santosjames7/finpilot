@@ -23,20 +23,23 @@ through three distinct hypotheses before the real root cause was found.
 
 ### Hypothesis 1 — `.env` loading order
 
-LangSmith's SDK reads the "is tracing enabled" flag once, at import time, and
-caches it for the life of the process. If `.env` were loaded *after* any module
-that checks this flag, the flag could be cached as `False` even with correct
-credentials later in `.env`.
+LangSmith's SDK reads its settings, including the "is tracing enabled" flag,
+the first time something checks them, and caches the result for the life of
+the process. If anything checked the flag *before* `.env` was loaded, it would
+stay cached as `False` even with correct credentials in `.env`.
 
 **Test:** built a small local stand-in that checked the tracing-enabled flag
 before and after `.env` was loaded, to confirm whether any of FinPilot's actual
 entry points (`Home.py`, the test scripts) had this ordering bug.
 
-**Result:** every current entry point already loaded `.env` first, before any
-tracing-related import or check. This ruled out the ordering bug as the live
-cause — but it was a real, latent risk worth closing anyway, so a dedicated
-`configure_tracing()` loader was added and called first in every entry point as
-a defensive fix, independent of whether it was causing this particular 403.
+**Result:** every current entry point already loaded `.env` before anything
+checked whether tracing was on. This ruled out the ordering bug as the live
+cause — but it was a real, latent risk worth closing anyway. `build_agent()`
+now loads `.env` itself as its first step, before calling
+`configure_tracing()` (added for the redaction of amounts and descriptions).
+Every agent run goes through `build_agent()`, so the order holds whichever
+entry point starts the run, independent of whether it was causing this
+particular 403.
 
 ### Hypothesis 2 — Invalid/corrupted API key
 
@@ -96,8 +99,9 @@ have caught:
 
 While fixing this, a leftover `LANGCHAIN_API_KEY` entry (the old variable name)
 was found still sitting in `.env`. LangSmith's SDK fell back to reading the key
-under that legacy name, so tracing kept working either way, but logged a
-warning about the deprecated variable name. This was flagged for the env file
+under that legacy name, so tracing kept working either way, but FinPilot's own
+settings check (`tracing_problems()` in `app/agent/tracing.py`) logged a
+warning naming the old variable and its replacement. This was flagged for the env file
 to be cleaned up (removing the old name in favor of `LANGSMITH_API_KEY` only),
 rather than silently left in place.
 
