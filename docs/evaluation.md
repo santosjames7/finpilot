@@ -77,3 +77,54 @@ worth C's regressions.
 - Six questions on one test account's data. Months with over-budget
   categories, no budgets, or no transactions were not part of this
   comparison.
+
+## Agent evaluation
+
+The agent was graded PASS / PARTIAL / FAIL on facts, tool use and
+usefulness, against expected answers worked out from the test account's
+database. The question sets are reported separately.
+
+| Run | Prompt | Score | PASS / PARTIAL / FAIL | Details |
+|---|---|---|---|---|
+| Baseline, 24 questions | PROMPT_B | 18/24 (75%) | 18 / 3 / 3 | [agent_evaluation.md](agent_evaluation.md) |
+| After fixes, same 24 questions | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](agent_evaluation_after.md) |
+| Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](agent_evaluation_heldout.md) |
+
+The fixes replaced PROMPT_B as the default with PROMPT_D. PROMPT_B itself is
+unchanged. The other fixes were:
+
+- savings targets and savings calculated in Python;
+- a net cash flow field and a largest-first sort in `get_transactions`;
+- a check that every peso amount in an answer appears in that turn's data.
+
+The 24 questions were used to find and fix these faults, so 23/24 measures
+those fixes, not general accuracy. The held-out questions were not used for
+tuning. The agent was not changed for them or after them, and their expected
+answers were recorded before the questions were asked. 5/8 with no FAIL is
+the better estimate for new questions.
+
+### Known limitations
+
+- **The number check flags correct sums and averages that no tool returns.**
+  The check only accepts amounts found in a tool result, the question or
+  earlier checked turns. Two correct figures got a "please verify" note:
+  held-out Q6 (₱4,400, a sum of remaining budgets) and Q7 (₱170 a day). In
+  Q7, the retry also made the model contradict itself. Q12 failed the same
+  way in the first round of fixes. The check also cannot tell whether a real
+  amount belongs to the right period or transaction.
+- **Percentages are not checked.** The number check covers peso amounts only.
+  Held-out Q5 worked out 17.81% itself, against PROMPT_D's no-arithmetic
+  rule. It was correct this time, but nothing would have caught a wrong
+  percentage.
+- **Each question mostly ran once.** Answers vary between runs. A few
+  questions were run three extra times during the fixes (Q2, Q3 and Q12), but
+  every graded score comes from one run per question.
+- **Q5 was graded under an adjusted rule.** The grader accepts percentages to
+  1 decimal or as whole numbers. Held-out Q5 answered 17.81%, which is
+  17.8125% rounded to 2 decimals. Two-decimal forms were accepted for this
+  question only, and only after the answer was seen. Under the unadjusted
+  rule, this correct answer would have been a Facts FAIL, making the
+  held-out score 4/8 with 1 FAIL.
+- Q23 of the 24 ("what to fix") and held-out Q4 (which category rose most)
+  are PARTIAL. Q23's advice is general, with no targets. Q4 ranked by
+  percentage without saying so.
