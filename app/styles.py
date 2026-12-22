@@ -1,129 +1,107 @@
-"""Shared visual styling: card containers and polished buttons and inputs.
+"""Shared styling: the few rules Streamlit's theme cannot express.
 
-Colours match .streamlit/config.toml. Call apply_styles() near the top of a
-page, after st.set_page_config().
+The design rules are in docs/design.md and the theme in .streamlit/config.toml;
+colours here must match both. Call apply_styles() once per run (Home.py does).
 
-Two ways to get a card:
-- card("name") returns a Streamlit container styled as a card, for wrapping
-  widgets and charts: `with card("budgets"): ...`
-- class="card" on HTML passed to st.markdown(..., unsafe_allow_html=True),
-  for small static blocks.
-
-Any user-entered text put into HTML must go through html.escape().
+- card("name") returns a container styled as a card: `with card("budgets"): ...`
+- HTML passed to st.markdown(..., unsafe_allow_html=True) may use the classes
+  below. Any user-entered text put into HTML must go through html.escape().
 """
 
 import streamlit as st
 
-TEAL = "#10b981"
-RED = "#ef4444"
-AMBER = "#f59e0b"
-TEXT = "#1f2937"
-MUTED = "#6b7280"
-BORDER = "#e5e7eb"
+ACCENT = "#0f766e"
+TEXT = "#1f2328"
+MUTED = "#5b6470"
+BORDER = "#dfe2e6"
+TRACK = "#eceef0"
+EXPENSE = "#848d98"  # neutral grey for expense data (3.4:1 on white)
+GOOD = "#2e7d4f"
+WARNING = "#a15c07"
+BAD = "#b42318"
 
 _CSS = f"""
 <style>
-/* Cards: white, rounded, soft shadow, generous padding, no harsh border. */
-.card,
+/* Every figure uses equal-width digits, so columns of amounts line up. */
+.stApp {{ font-variant-numeric: tabular-nums; }}
+
+/* Sidebar about 256px. */
+section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !important; }}
+/* The account and Log out button sit at the bottom of the sidebar. */
+[data-testid="stSidebarContent"] {{ display: flex; flex-direction: column; }}
+[data-testid="stSidebarUserContent"] {{ margin-top: auto; padding-bottom: 20px; }}
+.st-key-account {{ border-top: 1px solid {BORDER}; padding-top: 12px; gap: 4px; }}
+.st-key-account p {{ overflow-wrap: anywhere; }}
+
+/* Cards: white, thin border, 20px padding, no shadow. */
 [class*="st-key-card_"] {{
     background: #ffffff;
-    border-radius: 16px;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 16px rgba(16, 24, 40, 0.06);
-    padding: 1.25rem 1.5rem;
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 20px;
 }}
-.card {{ height: 100%; box-sizing: border-box; }}
+.card-title {{ font-weight: 600; font-size: 1rem; color: {TEXT}; margin: 0 0 4px 0; }}
+.muted {{ color: {MUTED}; font-size: 0.875rem; }}
+.empty {{ margin: 12px 0; max-width: 560px; }}
+.accent {{ color: {ACCENT}; }}
+.good {{ color: {GOOD}; }}
+.warning {{ color: {WARNING}; }}
+.bad {{ color: {BAD}; }}
 
-.card-title {{
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: {TEXT};
-    margin: 0 0 0.25rem 0;
-}}
-.muted, .stat-label {{ color: {MUTED}; font-size: 0.85rem; }}
-
-/* Stat cards: small label, big bold number. The grid puts as many cards on a
-   row as fit and wraps the rest, so an amount is never split or cut off. */
+/* Stat figures. Net cash flow is the largest; one row on wide screens. */
 .stat-grid {{
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 1rem;
-    margin-bottom: 1rem;
+    grid-template-columns: 1.6fr repeat(3, 1fr);
+    gap: 16px;
+    margin-bottom: 16px;
 }}
-.stat-label {{ font-weight: 600; letter-spacing: 0.01em; }}
-.stat-value {{
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: {TEXT};
-    line-height: 1.2;
-    margin: 0.35rem 0 0.4rem 0;
-    white-space: nowrap;
+.stat {{ background: #ffffff; border: 1px solid {BORDER}; border-radius: 8px; padding: 20px; }}
+.stat-label {{ color: {MUTED}; font-size: 0.875rem; font-weight: 600; }}
+.stat-value {{ font-size: 1.5rem; font-weight: 600; color: {TEXT}; line-height: 1.25;
+               margin: 8px 0 4px 0; white-space: nowrap; }}
+.stat-main .stat-value {{ font-size: 2.25rem; }}
+.stat-note {{ font-size: 0.875rem; color: {MUTED}; }}
+@media (max-width: 1180px) {{
+    .stat-grid {{ grid-template-columns: repeat(3, 1fr); }}
+    .stat-main {{ grid-column: 1 / -1; }}
 }}
-.stat-delta {{ font-size: 0.85rem; font-weight: 600; }}
-.positive {{ color: {TEAL}; }}
-.negative {{ color: {RED}; }}
-.warning {{ color: {AMBER}; }}
-
-/* Buttons: rounded, no harsh border; primary is solid teal. */
-.stButton > button,
-.stFormSubmitButton > button {{
-    border-radius: 12px;
-    font-weight: 600;
-    padding: 0.55rem 1.1rem;
-    border: 1px solid {BORDER};
-    transition: filter 0.15s ease, box-shadow 0.15s ease;
-}}
-.stButton > button[kind="primary"],
-.stFormSubmitButton > button[kind="primaryFormSubmit"] {{
-    border: none;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25);
-}}
-.stButton > button:hover,
-.stFormSubmitButton > button:hover {{ filter: brightness(0.97); }}
-
-/* Inputs: soft rounded fields. */
-.stTextInput input, .stSelectbox [data-baseweb="select"] > div {{
-    border-radius: 10px;
+@media (max-width: 640px) {{
+    .stat-grid {{ grid-template-columns: 1fr; }}
 }}
 
-/* Progress bars (budget cards). */
-.progress-row {{ margin: 0.9rem 0; }}
-.progress-head {{
-    display: flex; justify-content: space-between; gap: 1rem;
-    font-size: 0.92rem; margin-bottom: 0.35rem;
-}}
-.progress-track {{
-    background: #eef2f0; border-radius: 999px; height: 10px; overflow: hidden;
-}}
-.progress-fill {{ height: 100%; border-radius: 999px; }}
+/* Ledger rows: a name and figures, with a thin bar below (categories, budgets). */
+.ledger-row {{ padding: 12px 0; border-bottom: 1px solid {TRACK}; }}
+.ledger-row:last-child {{ border-bottom: none; }}
+.ledger-head {{ display: flex; justify-content: space-between; gap: 16px; font-size: 0.9375rem; }}
+.ledger-head .figure {{ text-align: right; white-space: nowrap; }}
+.bar {{ position: relative; height: 6px; background: {TRACK}; border-radius: 4px; margin-top: 8px; }}
+.bar-fill {{ height: 100%; border-radius: 4px; }}
+.today {{ position: absolute; top: -4px; width: 2px; height: 14px; background: {TEXT};
+          border-radius: 1px; }}
+.ledger-note {{ font-size: 0.8125rem; color: {MUTED}; margin-top: 4px; }}
 
-/* Compact tables (recent transactions, month comparison). Streamlit gives
-   markdown tables its own borders and sizing; these override them. */
-.table-scroll {{ overflow-x: auto; margin-top: 0.5rem; }}
-.compact-table {{
-    display: table; width: 100%; border-collapse: collapse; font-size: 0.92rem;
-    border: none; margin: 0;
-}}
-.compact-table th, .compact-table td {{ border: none; background: transparent; }}
-.compact-table th {{
-    text-align: left; color: {MUTED}; font-weight: 600; font-size: 0.8rem;
-    padding: 0.4rem 0.6rem; border-bottom: 1px solid {BORDER};
-}}
-.compact-table td {{
-    padding: 0.6rem 0.6rem; border-bottom: 1px solid #f1f3f2; vertical-align: middle;
-}}
-.compact-table .date {{ white-space: nowrap; }}
-.compact-table tr:last-child td {{ border-bottom: none; }}
-.compact-table .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
-.pill {{
-    display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px;
-    background: #eef2f0; color: {MUTED}; font-size: 0.78rem; white-space: nowrap;
-}}
+/* Recent transactions: a plain ledger table. */
+.ledger-table {{ display: table; width: 100%; border-collapse: collapse; font-size: 0.9375rem;
+                 border: none; margin: 8px 0 0 0; }}
+.ledger-table th, .ledger-table td {{ border: none; background: transparent; padding: 8px; }}
+.ledger-table th {{ text-align: left; color: {MUTED}; font-weight: 600; font-size: 0.8125rem;
+                    border-bottom: 1px solid {BORDER}; }}
+.ledger-table td {{ border-bottom: 1px solid {TRACK}; }}
+.ledger-table tr:last-child td {{ border-bottom: none; }}
+.ledger-table .num {{ text-align: right; white-space: nowrap; }}
+.ledger-table .date {{ white-space: nowrap; color: {MUTED}; }}
+.table-scroll {{ overflow-x: auto; }}
+@media (max-width: 640px) {{ .ledger-table .category {{ display: none; }} }}
 
-/* Login page title. */
-.brand {{ text-align: center; margin: 1.5rem 0 1.25rem 0; }}
-.brand-name {{ font-size: 2.6rem; font-weight: 800; color: {TEXT}; letter-spacing: -0.02em; }}
-.brand-name span {{ color: {TEAL}; }}
-.brand-tagline {{ color: {MUTED}; font-size: 0.95rem; margin-top: 0.2rem; }}
+.label {{ display: inline-block; padding: 0 8px; border: 1px solid {BORDER}; border-radius: 4px;
+          font-size: 0.75rem; color: {MUTED}; line-height: 20px; white-space: nowrap; }}
+
+/* Login: form first on a phone, on the right on wider screens. */
+@media (min-width: 640px) {{
+    .st-key-login_row [data-testid="stHorizontalBlock"] {{ flex-direction: row-reverse; }}
+}}
+.headline {{ font-size: 2rem; font-weight: 600; line-height: 1.2; color: {TEXT}; margin: 0 0 12px 0; }}
+.lede {{ color: {MUTED}; font-size: 1rem; margin: 0 0 24px 0; }}
 </style>
 """
 

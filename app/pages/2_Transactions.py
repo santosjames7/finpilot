@@ -368,7 +368,7 @@ if "user" in st.session_state:
     user = current_user(client)
 
 if not user:
-    st.info("Please log in on the Home page to see your transactions.")
+    st.info("Please log in to see your transactions.")
     st.stop()
 
 add_section(client, user)

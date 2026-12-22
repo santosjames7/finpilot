@@ -1,18 +1,32 @@
-# App-wide look. Colours are also used by app/styles.py; keep them in step.
+# App-wide look. See docs/design.md; colours are also used by app/styles.py,
+# keep them in step.
 
 [theme]
 base = "light"
-primaryColor = "#10b981"            # teal: primary buttons, links, positive values
-backgroundColor = "#f5f7f6"         # off-white page
-secondaryBackgroundColor = "#eef2f0" # inputs, tabs, code blocks
-textColor = "#1f2937"
-borderColor = "#e5e7eb"
+primaryColor = "#0f766e"              # deep teal: the one accent
+backgroundColor = "#f5f6f7"           # neutral grey page
+secondaryBackgroundColor = "#eceef0"  # inputs, tabs, bar tracks
+textColor = "#1f2328"
+linkColor = "#0f766e"
+borderColor = "#dfe2e6"
 showWidgetBorder = false
-font = "sans-serif"
-baseRadius = "12px"
-buttonRadius = "12px"
-headingFontWeights = 700
+showSidebarBorder = true
+font = "sans-serif"                   # Source Sans 3, which has the peso sign
+baseFontWeight = 400
+headingFontWeights = 600
+baseRadius = "8px"
+buttonRadius = "8px"
+# Status colours (used only for status).
+greenColor = "#2e7d4f"
+greenTextColor = "#2e7d4f"
+orangeColor = "#a15c07"
+orangeTextColor = "#a15c07"
+yellowColor = "#a15c07"
+yellowTextColor = "#a15c07"
+redColor = "#b42318"
+redTextColor = "#b42318"
+chartCategoricalColors = ["#0f766e", "#9aa3ad", "#1f2328"]
 
 [theme.sidebar]
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f5f7f6"
+secondaryBackgroundColor = "#f5f6f7"

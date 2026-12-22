@@ -159,7 +159,7 @@ if "user" in st.session_state:
     user = current_user(client)
 
 if not user:
-    st.info("Please log in on the Home page to see your budgets.")
+    st.info("Please log in to see your budgets.")
     st.stop()
 
 month = month_selector("budget")

@@ -1,70 +1,42 @@
+"""FinPilot's entry file (Streamlit Cloud runs this one).
+
+It decides which pages exist for this browser session. Logged out, the only
+page is the login page, with no sidebar, so a page's address opens the login
+page instead of the page. Logged in, the sidebar lists the four pages and the
+account, with a Log out button.
+"""
+
+from pathlib import Path
+
 import streamlit as st
 from dotenv import load_dotenv
-from supabase_auth.errors import AuthError
 
 from db.supabase_client import ENV_FILE, get_supabase_client
-from services.auth import (
-    current_user,
-    ensure_profile,
-    log_out,
-    sign_in,
-    sign_up,
-)
-from styles import apply_styles, card
+from login import login_page
+from safe_markdown import plain_links
+from services.auth import current_user, log_out
+from styles import apply_styles
 
 load_dotenv(ENV_FILE)
-st.set_page_config(page_title="FinPilot", layout="centered")
+# Each page sets its own layout; setting one here as well is unreliable on reruns.
+st.set_page_config(page_title="FinPilot", page_icon=":material/flight_takeoff:")
 apply_styles()
 
-
-def complete_login(client, response) -> None:
-    try:
-        ensure_profile(client, response.user)
-    except Exception as error:
-        log_out()
-        st.error(f"Signed in, but your profile could not be set up: {error}")
-        return
-    st.session_state["user"] = response.user
-    st.session_state["session"] = response.session
-    st.rerun()
+LOGO = Path(__file__).parent / "assets" / "finpilot_logo.svg"
+PAGES = [
+    st.Page("pages/1_Dashboard.py", title="Dashboard", icon=":material/dashboard:", url_path="dashboard", default=True),
+    st.Page("pages/2_Transactions.py", title="Transactions", icon=":material/receipt_long:",
+            url_path="transactions"),
+    st.Page("pages/3_Budgets.py", title="Budgets", icon=":material/savings:", url_path="budgets"),
+    st.Page("pages/4_Assistant.py", title="Assistant", icon=":material/smart_toy:", url_path="assistant"),
+]
 
 
-def auth_form(client, key: str, label: str, action) -> None:
-    with st.form(key, border=False):
-        email = st.text_input("Email", key=f"{key}_email").strip()
-        password = st.text_input("Password", type="password", key=f"{key}_password")
-        submitted = st.form_submit_button(label, type="primary", width="stretch")
+def end_session() -> None:
+    """Sign out of Supabase and forget everything this session held, the chat included."""
+    log_out()
+    st.session_state.clear()
 
-    if not submitted:
-        return
-    if not email or not password:
-        st.error("Enter both an email and a password.")
-        return
-
-    try:
-        response = action(email, password)
-    except AuthError as error:
-        st.error(f"{label} failed: {error.message}")
-        return
-    except Exception as error:
-        st.error(f"{label} failed: could not reach Supabase ({error}).")
-        return
-
-    # With email confirmation on, Supabase does not report a duplicate email as
-    # an error. It returns a placeholder user that has no identities.
-    if action is sign_up and response.user and response.user.identities == []:
-        st.error("Register failed: this email is already registered.")
-    elif response.session is None:
-        st.info("Check your email to confirm your account, then log in.")
-    else:
-        complete_login(client, response)
-
-
-st.markdown(
-    '<div class="brand"><div class="brand-name">Fin<span>Pilot</span></div>'
-    '<div class="brand-tagline">Your personal finance assistant and budget tracker</div></div>',
-    unsafe_allow_html=True,
-)
 
 try:
     client = get_supabase_client()
@@ -72,19 +44,37 @@ except Exception as error:
     st.error(f"Could not set up Supabase: {error}")
     st.stop()
 
+had_login = "user" in st.session_state
 user = current_user(client)
+if had_login and not user:
+    # The Supabase session ended on its own: drop the rest of this session too.
+    st.session_state.clear()
 
-# One narrow card in the middle of the page, not full width.
-_, middle, _ = st.columns([1, 3, 1])
-with middle, card("auth"):
-    if user:
-        st.text(f"Logged in as {user.email}")
-        if st.button("Log out", width="stretch"):
-            log_out()
-            st.rerun()
-    else:
-        login_tab, register_tab = st.tabs(["Login", "Register"])
-        with login_tab:
-            auth_form(client, "login", "Login", sign_in)
-        with register_tab:
-            auth_form(client, "register", "Register", sign_up)
+if not user:
+    def login() -> None:
+        login_page(client)
+
+    # The pages' addresses open the login page too (hidden, so no menu), instead
+    # of Streamlit's "Page not found" message. No page code runs while logged out.
+    aliases = [st.Page(login, title="Log in", url_path=path, visibility="hidden")
+               for path in ("dashboard", "transactions", "budgets", "assistant")]
+    st.navigation([st.Page(login, title="Log in", icon=":material/login:", default=True), *aliases],
+                  position="hidden").run()
+    st.stop()
+
+st.logo(str(LOGO), size="large")  # only when logged in: a logo keeps a sidebar
+page = st.navigation(PAGES)
+# Straight to the Dashboard after logging in, whatever address was opened.
+# Always switch, also when it is already the page shown: the browser still
+# holds the login page as its current page until then.
+if st.session_state.pop("just_logged_in", False):
+    st.switch_page(PAGES[0])
+
+with st.sidebar.container(key="account"):
+    st.caption("Signed in as")
+    st.markdown(plain_links(f"**{user.email}**"))  # shown as text, not a mailto link
+    if st.button("Log out", icon=":material/logout:", width="stretch"):
+        end_session()
+        st.rerun()
+
+page.run()

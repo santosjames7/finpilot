@@ -6,6 +6,8 @@ from db.supabase_client import get_supabase_client
 from safe_markdown import plain_links
 from services.auth import current_user
 
+st.set_page_config(layout="centered")
+
 
 def show_tools(tools: list[dict]) -> None:
     label = f"Tools used ({len(tools)})" if tools else "No tools used"
@@ -41,7 +43,7 @@ if "user" in st.session_state:
     user = current_user(client)
 
 if not user:
-    st.info("Please log in on the Home page to chat with the assistant.")
+    st.info("Please log in to chat with the assistant.")
     st.stop()
 
 # The conversation lives only in this browser session; it is not saved.

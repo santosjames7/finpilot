@@ -117,7 +117,7 @@ class AssistantPageTest(unittest.TestCase):
         if log_in:
             app.text_input(key="login_email").input("page@example.test")
             app.text_input(key="login_password").input(PASSWORD)
-            next(b for b in app.button if b.label == "Login").click()
+            next(b for b in app.button if b.label == "Log in").click()
             app.run()
         app.switch_page("pages/4_Assistant.py").run()
         return app
@@ -127,9 +127,10 @@ class AssistantPageTest(unittest.TestCase):
         return app
 
     def test_logged_out(self):
-        app = self.open_page(log_in=False)
-        self.assertEqual(len(app.info), 1)
-        self.assertIn("log in", app.info[0].value)
+        # Logged out, the Assistant is not a page at all (tests/test_navigation.py).
+        app = AppTest.from_file(str(APP / "Home.py"), default_timeout=30).run()
+        with self.assertRaises(ValueError):
+            app.switch_page("pages/4_Assistant.py")
         self.assertEqual(len(app.chat_input), 0)
 
     def test_conversation_tools_follow_up_and_clear(self):
@@ -146,7 +147,7 @@ class AssistantPageTest(unittest.TestCase):
         self.ask(app, "How much did I spend on food this month?")
         self.assertFalse(app.exception, app.exception)
         self.assertEqual([m.name for m in app.chat_message], ["user", "assistant"])
-        self.assertEqual(app.markdown[-1].value, "You spent ₱9,500.00 on food.")
+        self.assertEqual(app.main.markdown[-1].value, "You spent ₱9,500.00 on food.")
         self.assertEqual([e.label for e in app.expander], ["Tools used (1)"])
         self.assertIn("analyze_spending({'month': '2026-12'})", app.code[0].value)
 
@@ -177,7 +178,7 @@ class AssistantPageTest(unittest.TestCase):
         app = self.open_page()
         self.models[:] = [scripted(AIMessage("See ![chart](http://example.test/x.png)"))]
         self.ask(app, "Show a chart")
-        self.assertEqual(app.markdown[-1].value, f"See !\\[chart](http:{JOINER}//example.test/x.png)")
+        self.assertEqual(app.main.markdown[-1].value, f"See !\\[chart](http:{JOINER}//example.test/x.png)")
         self.assertEqual(app.session_state["chat"][-1]["content"], "See ![chart](http://example.test/x.png)")
 
     def test_links_stay_plain_when_messages_are_drawn_again(self):
@@ -186,9 +187,9 @@ class AssistantPageTest(unittest.TestCase):
                           scripted(AIMessage("**Hello**"))]
         self.ask(app, "First?")
         self.ask(app, "Second?")  # the first answer is drawn again from the history
-        first = next(m.value for m in app.markdown if "login" in m.value)
+        first = next(m.value for m in app.main.markdown if "login" in m.value and "<style>" not in m.value)
         self.assertEqual(first, f"Pay at \\[login](https:{JOINER}//evil.example) or www{JOINER}.evil.example")
-        self.assertEqual(app.markdown[-1].value, "**Hello**")
+        self.assertEqual(app.main.markdown[-1].value, "**Hello**")
 
     def test_chat_box_limits_message_length(self):
         app = self.open_page()
