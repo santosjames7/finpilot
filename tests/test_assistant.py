@@ -16,8 +16,9 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 from supabase import create_client  # noqa: E402
 
 import agent.graph as graph  # noqa: E402
-from agent.graph import MAX_HISTORY_MESSAGES, ask_agent, history_messages  # noqa: E402
+from agent.graph import MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, ask_agent, history_messages  # noqa: E402
 from fake_supabase import FakeSupabase  # noqa: E402
+from safe_markdown import JOINER  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 from test_agent_loop import ScriptedModel, call, scripted  # noqa: E402
 
@@ -176,8 +177,51 @@ class AssistantPageTest(unittest.TestCase):
         app = self.open_page()
         self.models[:] = [scripted(AIMessage("See ![chart](http://example.test/x.png)"))]
         self.ask(app, "Show a chart")
-        self.assertEqual(app.markdown[-1].value, "See !\\[chart](http://example.test/x.png)")
+        self.assertEqual(app.markdown[-1].value, f"See !\\[chart](http:{JOINER}//example.test/x.png)")
         self.assertEqual(app.session_state["chat"][-1]["content"], "See ![chart](http://example.test/x.png)")
+
+    def test_links_stay_plain_when_messages_are_drawn_again(self):
+        app = self.open_page()
+        self.models[:] = [scripted(AIMessage("Pay at [login](https://evil.example) or www.evil.example")),
+                          scripted(AIMessage("**Hello**"))]
+        self.ask(app, "First?")
+        self.ask(app, "Second?")  # the first answer is drawn again from the history
+        first = next(m.value for m in app.markdown if "login" in m.value)
+        self.assertEqual(first, f"Pay at \\[login](https:{JOINER}//evil.example) or www{JOINER}.evil.example")
+        self.assertEqual(app.markdown[-1].value, "**Hello**")
+
+    def test_chat_box_limits_message_length(self):
+        app = self.open_page()
+        self.assertEqual(app.chat_input[0].max_chars, MAX_MESSAGE_CHARS)
+
+    def test_chat_box_cuts_long_messages(self):
+        app = self.open_page()
+        model = scripted(AIMessage("Ok."))
+        self.models[:] = [model]
+        self.ask(app, "x" * (MAX_MESSAGE_CHARS + 500))
+        self.assertEqual(len(app.session_state["chat"][0]["content"]), MAX_MESSAGE_CHARS)
+
+    def test_too_long_message_gets_a_friendly_warning(self):
+        # A message that got past the chat box: the agent's own check refuses
+        # it (tests/test_limits.py) and the page shows a warning, not an error.
+        app = self.open_page()
+        model = scripted(AIMessage("Should not be used."))
+        self.models[:] = [model]
+        real_check = graph.check_message_length
+
+        def refuse(text):
+            raise graph.MessageTooLong(MAX_MESSAGE_CHARS + 1)
+
+        graph.check_message_length = refuse
+        try:
+            self.ask(app, "Hello")
+        finally:
+            graph.check_message_length = real_check
+        self.assertEqual(len(app.warning), 1)
+        self.assertIn("1,000 characters or fewer", app.warning[0].value)
+        self.assertEqual(len(app.error), 0)
+        self.assertEqual(model.seen, [])
+        self.assertEqual(app.session_state["chat"], [])
 
 
 if __name__ == "__main__":

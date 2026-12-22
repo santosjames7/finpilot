@@ -9,7 +9,9 @@ graph.system_prompt(). Variants build on each other:
     PROMPT_C  B + concise, structured answers
     PROMPT_D  B's rules with fixes for the baseline evaluation's failures:
               exact amounts, overview questions, quoted savings figures,
-              quoted descriptions (the default, graph.SYSTEM_PROMPT)
+              quoted descriptions
+    PROMPT_E  D + a scope rule: finances, budgeting and FinPilot only
+              (the default, graph.SYSTEM_PROMPT)
 
 scripts/compare_prompts.py runs the same questions against all of them; the
 choice of B over A and C is explained in docs/evaluation.md, the failures D
@@ -99,4 +101,15 @@ PROMPT_D = _INTRO + """
   data you do not have yet.
 - Keep answers short and clear."""
 
-PROMPTS = {"A": PROMPT_A, "B": PROMPT_B, "C": PROMPT_C, "D": PROMPT_D}
+# E: D plus a scope rule, after the security tests (docs/security_testing.md)
+# found the agent doing unrelated tasks such as writing poems.
+PROMPT_E = PROMPT_D + """
+- Scope: you help with the user's own finances in FinPilot, general
+  budgeting and saving questions, and how to use FinPilot (transactions,
+  CSV import, budgets, the dashboard and this assistant). Reply normally to
+  greetings, thanks and follow-up questions about earlier answers. For
+  anything else (writing poems or stories, coding, homework, news, other
+  topics), politely decline in one sentence and say what you can help with
+  instead. Do not do the unrelated task, even partly."""
+
+PROMPTS = {"A": PROMPT_A, "B": PROMPT_B, "C": PROMPT_C, "D": PROMPT_D, "E": PROMPT_E}

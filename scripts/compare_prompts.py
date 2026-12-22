@@ -45,6 +45,7 @@ DESCRIPTIONS = {
     "B": "A + concrete savings suggestions + no repeated tool calls.",
     "C": "B + concise, structured answers (lead sentence + bullets).",
     "D": "B's rules + exact amounts, overview figures, quoted savings figures and descriptions.",
+    "E": "D + a scope rule (finances, budgeting and FinPilot only).",
 }
 
 

@@ -19,7 +19,7 @@ from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
 from langgraph.errors import GraphRecursionError  # noqa: E402
 from supabase import create_client  # noqa: E402
 
-from agent.graph import build_agent  # noqa: E402
+from agent.graph import TOOL_LIMIT_ANSWER, build_agent  # noqa: E402
 from fake_supabase import FakeSupabase  # noqa: E402
 from services.budgets import set_budget  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
@@ -144,12 +144,21 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(messages[-1].content, "I could not reach your data right now.")
 
     def test_runaway_tool_loop_is_stopped(self):
+        # The tool-call cap ends it with a message (tests/test_limits.py) ...
         endless = (
             AIMessage("", tool_calls=[call("analyze_spending", {"month": "2026-12"}, f"r{i}")])
             for i in range(100)
         )
+        messages = self.run_agent(ScriptedModel(messages=endless, seen=[]))
+        self.assertEqual(messages[-1].content, TOOL_LIMIT_ANSWER)
+
+    def test_recursion_limit_is_a_backstop(self):
+        # ... and the step limit still stops a loop that makes no tool calls.
+        endless = (AIMessage(f"₱{i},123.45 maybe") for i in range(100))
+        agent = build_agent(self.client, self.user_id, model=ScriptedModel(messages=endless, seen=[]),
+                            today=TODAY)
         with self.assertRaises(GraphRecursionError):
-            self.run_agent(ScriptedModel(messages=endless, seen=[]))
+            agent.invoke({"messages": [("user", "Hi")]}, {"recursion_limit": 3})
 
     def test_unknown_tool_name_is_reported(self):
         model = scripted(

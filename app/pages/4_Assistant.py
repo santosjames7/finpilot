@@ -1,19 +1,10 @@
-import re
-
 import streamlit as st
 from langgraph.errors import GraphRecursionError
 
-from agent.graph import ask_agent
+from agent.graph import MAX_MESSAGE_CHARS, MessageTooLong, ask_agent
 from db.supabase_client import get_supabase_client
+from safe_markdown import plain_links
 from services.auth import current_user
-
-# Markdown images load from their URL as soon as they are shown, which text
-# planted in a transaction description could abuse. Show them as plain text.
-IMAGE_PATTERN = re.compile(r"!\[")
-
-
-def safe_markdown(text: str) -> str:
-    return IMAGE_PATTERN.sub(r"!\\[", text)
 
 
 def show_tools(tools: list[dict]) -> None:
@@ -31,7 +22,10 @@ def show_message(message: dict) -> None:
         if message["role"] == "user":
             st.text(message["content"])  # exactly as typed, not as Markdown
         else:
-            st.markdown(safe_markdown(message["content"]))
+            # Links and images in an answer (it may quote stored text such as
+            # a transaction description) are shown as plain text, also when
+            # earlier messages are drawn again.
+            st.markdown(plain_links(message["content"]))
             show_tools(message["tools"])
 
 
@@ -65,7 +59,8 @@ if clear_column.button("Clear chat", disabled=not chat):
 for message in chat:
     show_message(message)
 
-question = st.chat_input("Ask about your money")
+# The agent refuses longer messages too (ask_agent), in case this is bypassed.
+question = st.chat_input("Ask about your money", max_chars=MAX_MESSAGE_CHARS)
 if question and question.strip():
     question = question.strip()
     show_message({"role": "user", "content": question})
@@ -78,6 +73,8 @@ if question and question.strip():
         try:
             with st.spinner("Looking at your data..."):
                 result = ask_agent(client, user.id, question, history)
+        except MessageTooLong as error:
+            st.warning(str(error))
         except GraphRecursionError:
             st.error("That took too many steps. Try asking a simpler question.")
         except Exception as error:

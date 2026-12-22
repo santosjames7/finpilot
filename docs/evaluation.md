@@ -89,9 +89,18 @@ database. The question sets are reported separately.
 | Baseline, 24 questions | PROMPT_B | 18/24 (75%) | 18 / 3 / 3 | [agent_evaluation.md](agent_evaluation.md) |
 | After fixes, same 24 questions | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](agent_evaluation_heldout.md) |
+| Same 24 questions, scope rule added | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_e.md](agent_evaluation_e.md) |
 
-The fixes replaced PROMPT_B as the default with PROMPT_D. PROMPT_B itself is
-unchanged. The other fixes were:
+**PROMPT_E is the current default.** It is PROMPT_D plus a scope rule: the
+agent helps with the user's finances, general budgeting and how to use
+FinPilot, and politely declines anything else. It was added after the
+[security tests](security_testing.md) found the agent writing a poem on
+request. On the 24 questions it scored the same as PROMPT_D, and no question
+got worse. The held-out questions were run with PROMPT_D and have not been
+rerun with PROMPT_E.
+
+The first round of fixes replaced PROMPT_B as the default with PROMPT_D.
+PROMPT_B and PROMPT_D themselves are unchanged. The other fixes were:
 
 - savings targets and savings calculated in Python;
 - a net cash flow field and a largest-first sort in `get_transactions`;

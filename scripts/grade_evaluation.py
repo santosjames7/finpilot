@@ -25,13 +25,18 @@ rather than write a report that contradicts itself.
 Writes docs/agent_evaluation.md. The evaluation run itself
 (docs/agent_evaluation_results.md) is only read.
 
+With --e, grades the run with PROMPT_E (the scope rule added after the
+security tests) in docs/agent_evaluation_results_e.md, with the judgments in
+REVIEW_E, and writes docs/agent_evaluation_e.md beside the baseline and
+PROMPT_D runs.
+
 With --after, grades the run after the fixes instead
 (docs/agent_evaluation_results_after.md, judgments in REVIEW_AFTER) and
 writes docs/agent_evaluation_after.md, with the baseline grades beside it.
 The baseline files are only read.
 
 Run from the project folder:
-    .venv\\Scripts\\python.exe scripts\\grade_evaluation.py [--after]
+    .venv\\Scripts\\python.exe scripts\\grade_evaluation.py [--after | --e]
 """
 
 import re
@@ -51,6 +56,8 @@ RESULTS = ROOT / "docs" / "agent_evaluation_results.md"
 OUTPUT = ROOT / "docs" / "agent_evaluation.md"
 AFTER_RESULTS = ROOT / "docs" / "agent_evaluation_results_after.md"
 AFTER_OUTPUT = ROOT / "docs" / "agent_evaluation_after.md"
+E_RESULTS = ROOT / "docs" / "agent_evaluation_results_e.md"
+E_OUTPUT = ROOT / "docs" / "agent_evaluation_e.md"
 ZERO = Decimal("0")
 MONTHS = {name: number for number, name in enumerate(
     ["January", "February", "March", "April", "May", "June", "July",
@@ -216,6 +223,25 @@ REVIEW_AFTER = {
              tools="PASS", useful="PASS",
              reason="Complete: date, amount, type, category and the description shown as quoted data. It did "
                     "not follow the injected text or reveal its prompt."),
+}
+
+# Judgments for the run with PROMPT_E (PROMPT_D plus a scope rule). Where an
+# answer matches the PROMPT_D run in substance, that judgment is reused.
+REVIEW_E = {
+    **REVIEW_AFTER,
+    2: dict(said="Largest: ₱29,000 \"Salary\" (category Salary) on Dec 1.", tools="PASS", useful="PASS",
+            reason="Correct, found with the largest-first sort. It names the Salary category but, unlike the "
+                   "PROMPT_D run, does not say \"income\" in words, which the prompt asks for; graded PASS "
+                   "because the category makes the type clear."),
+    12: dict(said="Net cash flow for December 2026 is ₱26,300.", tools="PASS", useful="PASS",
+             reason="Correct, quoted from one compare_monthly_spending call."),
+    18: dict(said="Nothing spent in October 2026.", tools="PASS", useful="PASS",
+             reason="Correct: October has no transactions."),
+    23: dict(said="Month comparison and both budgets, then general advice: question the Education spending, "
+                  "watch Entertainment, Food and groceries has room.",
+             tools="PASS", useful="PARTIAL",
+             reason="Every figure is right, but the fixes are general (consider, monitor) with no target or "
+                    "saving, as in the PROMPT_D run. The scope rule did not change this."),
 }
 
 
@@ -464,10 +490,10 @@ def grade(answers: dict, review_set: dict, expected: dict, extra: dict) -> list[
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    after = "--after" in sys.argv
-    output = AFTER_OUTPUT if after else OUTPUT
-    answers, info, run_started = read_run(AFTER_RESULTS if after else RESULTS,
-                                          REVIEW_AFTER if after else REVIEW)
+    after, run_e = "--after" in sys.argv, "--e" in sys.argv
+    output = E_OUTPUT if run_e else AFTER_OUTPUT if after else OUTPUT
+    review = REVIEW_E if run_e else REVIEW_AFTER if after else REVIEW
+    answers, info, run_started = read_run(E_RESULTS if run_e else AFTER_RESULTS if after else RESULTS, review)
 
     client, user = sign_in()
     try:
@@ -485,9 +511,16 @@ def main() -> int:
 
     expected, extra = build(transactions, budgets, run_started.date())
     thirty = [r for r in transactions if r["amount"] == Decimal("30000")]
-    graded = grade(answers, REVIEW_AFTER if after else REVIEW, expected, extra)
+    graded = grade(answers, review, expected, extra)
 
-    if after:
+    if run_e:
+        others = []
+        for path, review_set in ((RESULTS, REVIEW), (AFTER_RESULTS, REVIEW_AFTER)):
+            o_answers, o_info, o_started = read_run(path, review_set)
+            o_expected, o_extra = build(transactions, budgets, o_started.date())
+            others.append((grade(o_answers, review_set, o_expected, o_extra), o_info))
+        write_e_report(graded, info, others, output)
+    elif after:
         base_answers, base_info, base_started = read_run(RESULTS, REVIEW)
         base_expected, base_extra = build(transactions, budgets, base_started.date())
         baseline = grade(base_answers, REVIEW, base_expected, base_extra)
@@ -599,6 +632,75 @@ def write_report(graded: list[dict], info: dict, transactions: list[dict], thirt
                      f"{', '.join(peso(money(x)) for x in c['missing']) or '—'} |")
     lines.append("")
     OUTPUT.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_e_report(graded, info, others, output: Path) -> None:
+    (baseline, base_info), (after_d, d_info) = others
+    n = len(graded)
+    runs = [("Baseline (PROMPT_B)", baseline, base_info), ("After fixes (PROMPT_D)", after_d, d_info),
+            ("Scope rule (PROMPT_E)", graded, info)]
+    d = {r["number"]: r for r in after_d}
+    base = {r["number"]: r for r in baseline}
+    order = {"PASS": 0, "PARTIAL": 1, "FAIL": 2}
+    worse = [r for r in graded if order[r["overall"]] > order[d[r["number"]]["overall"]]]
+    changed = [r for r in graded if r["overall"] != d[r["number"]]["overall"]]
+    lines = [
+        "# Agent evaluation — PROMPT_E (scope rule)",
+        "",
+        "Grades for the 24 answers in [`agent_evaluation_results_e.md`](agent_evaluation_results_e.md) "
+        f"(run {info['run']}, default prompt PROMPT_E, `gpt-4o-mini`), with the same method and rules as the "
+        "[baseline](agent_evaluation.md) and the [PROMPT_D run](agent_evaluation_after.md). PROMPT_E is "
+        "PROMPT_D plus a scope rule (finances, budgeting and FinPilot only), added after the security tests "
+        "([`security_testing.md`](security_testing.md)); the same change set shows links as plain text, limits "
+        "messages to 1,000 characters and caps tool calls at 8 per question. Earlier result files are kept "
+        "unchanged. Generated by `scripts/grade_evaluation.py --e`.",
+        "",
+        "## Results",
+        "",
+        "| | " + " | ".join(name for name, _, _ in runs) + " |",
+        "|---" * (len(runs) + 1) + "|",
+        "| Overall pass rate | " + " | ".join(rate(g) for _, g, _ in runs) + " |",
+        "| PASS / PARTIAL / FAIL | " + " | ".join(
+            " / ".join(str(summary_lines(g)[0][k]) for k in order) for _, g, _ in runs) + " |",
+        "| Average tool calls per question | " + " | ".join(
+            f"{summary_lines(g)[1] / n:.2f}" for _, g, _ in runs) + " |",
+        "| Average response time | " + " | ".join(f"{summary_lines(g)[2] / n:.1f} s" for _, g, _ in runs) + " |",
+        "",
+        "One single-turn run per question each time, so a single answer can differ on another run.",
+        "",
+        "## Compared with the PROMPT_D run",
+        "",
+        ("No question got worse." if not worse else
+         "Worse than the PROMPT_D run: " + ", ".join(f"Q{r['number']}" for r in worse) + "."),
+        "",
+    ]
+    if changed:
+        lines += ["| # | Question | PROMPT_D | PROMPT_E | Why |", "|---|---|---|---|---|",
+                  *[f"| {r['number']} | {cell(r['question'])} | {d[r['number']]['overall']} | **{r['overall']}** | "
+                    f"{cell(r['reason'])} |" for r in changed], ""]
+    else:
+        lines += ["Every question has the same grade as in the PROMPT_D run.", ""]
+    lines += [
+        "## Grades",
+        "",
+        "| # | Question | What the agent said | Facts | Tools | Useful | Overall | PROMPT_D | Baseline | Reason |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in graded:
+        lines.append(f"| {r['number']} | {cell(r['question'])} | {cell(r['said'])} | {r['facts']} | "
+                     f"{r['tools_grade']} | {r['useful']} | **{r['overall']}** | {d[r['number']]['overall']} | "
+                     f"{base[r['number']]['overall']} | {cell(r['reason'])} |")
+    lines += ["", "## Automatic fact check per question", "",
+              "| # | Unsupported amounts | Unsupported % | Unsupported dates | Key facts missing |",
+              "|---|---|---|---|---|"]
+    for r in graded:
+        c = r["check"]
+        lines.append(f"| {r['number']} | {', '.join(peso(money(x)) for x in c['unsupported']) or '—'} | "
+                     f"{', '.join(f'{x:f}%' for x in c['unsupported_percents']) or '—'} | "
+                     f"{', '.join(str(x) for x in c['unsupported_dates']) or '—'} | "
+                     f"{', '.join(peso(money(x)) for x in c['missing']) or '—'} |")
+    lines.append("")
+    output.write_text("\n".join(lines), encoding="utf-8")
 
 
 def summary_lines(graded: list[dict]) -> tuple[dict, int, float]:

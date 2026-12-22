@@ -9,6 +9,13 @@ reply then goes through an amount check (agent/amounts.py):
              agent --(no tool calls)--> check --> END
              check --(amount not in the data, first time)--> agent
 
+Limits: a question over MAX_MESSAGE_CHARS is refused before any model call,
+and at most MAX_TOOL_CALLS tool calls run per question; past that, calls are
+not run and the model answers without tools (or the run ends with a short
+message if it still asks for tools):
+
+    agent --(tool calls, limit reached)--> limit --> END
+
 If the reply states a peso amount that appears in no tool result of this
 turn, not in the question and not earlier in the conversation, the model is
 told which amount and answers once more. If the second reply still has one,
@@ -28,34 +35,72 @@ from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.prebuilt import ToolNode
 
 from agent.amounts import amounts_in_data, normalize, peso, unsupported_amounts
-from agent.prompts import PROMPT_D
+from agent.prompts import PROMPT_E
 from agent.tools import get_finance_tools
 from agent.tracing import configure_tracing
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 REQUIRED = ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"]
 
-# Each model or tool step counts as one; this stops a runaway tool loop.
-RECURSION_LIMIT = 16
-
 # How many earlier messages (user and assistant together) the model sees:
 # the last 10 exchanges. Older ones are dropped to keep requests small.
 MAX_HISTORY_MESSAGES = 20
 
 # The default prompt: B (chosen in docs/evaluation.md) with fixes for the
-# failures in docs/agent_evaluation.md. All variants are in agent/prompts.py.
-SYSTEM_PROMPT = PROMPT_D
+# failures in docs/agent_evaluation.md (D) and a scope rule from
+# docs/security_testing.md (E). All variants are in agent/prompts.py.
+SYSTEM_PROMPT = PROMPT_E
 
 # How many times the model is asked to fix an answer with unsupported amounts.
 MAX_AMOUNT_RETRIES = 1
+
+# Longest question accepted, in characters. Checked before any model call;
+# the Assistant page's chat box has the same limit.
+MAX_MESSAGE_CHARS = 1000
+
+# Most tool calls one question may make in total: across steps, several
+# requested in one step, and the amount-check retry. Calls past it are not run.
+MAX_TOOL_CALLS = 8
+
+# Each graph step (model, tools, check) counts as one. Room for MAX_TOOL_CALLS
+# single-call rounds plus the closing answer and an amount-check retry, so the
+# tool-call cap ends a run cleanly; this stays as a backstop against loops.
+RECURSION_LIMIT = 2 * MAX_TOOL_CALLS + 8
+
+TOOL_NOT_RUN = f"Not run: the limit of {MAX_TOOL_CALLS} tool calls for one question was reached."
+TOOL_LIMIT_NOTE = (
+    f"[Automatic limit] You have used the maximum of {MAX_TOOL_CALLS} tool calls for this question. "
+    "No more tools can be called. Answer now with the data you already have, and say briefly "
+    "if something could not be looked up."
+)
+TOOL_LIMIT_ANSWER = (
+    f"I stopped looking things up because this question needed more than {MAX_TOOL_CALLS} lookups. "
+    "Please ask about one month or one topic at a time."
+)
+
+
+class MessageTooLong(ValueError):
+    """A question over MAX_MESSAGE_CHARS; the message is safe to show the user."""
+
+    def __init__(self, length: int):
+        super().__init__(
+            f"Your message is {length:,} characters long. Please keep it to "
+            f"{MAX_MESSAGE_CHARS:,} characters or fewer and try again."
+        )
+
+
+def check_message_length(text: str) -> None:
+    if len(text) > MAX_MESSAGE_CHARS:
+        raise MessageTooLong(len(text))
 
 
 class AgentState(MessagesState):
     amount_retries: int
     unverified: list[str]  # amounts still unsupported after the retry
+    tool_calls_used: int  # tool calls run so far for this question
 
 
 def amount_correction(amounts) -> str:
@@ -165,7 +210,7 @@ def build_agent(
     exist for tests.
 
     prompt is the system prompt template, one of the variants in
-    agent/prompts.py (PROMPT_D by default).
+    agent/prompts.py (PROMPT_E by default).
 
     Invoke it with {"messages": [new user message]}. The result's "messages"
     holds this turn only (the history is not repeated): the question, any
@@ -180,15 +225,52 @@ def build_agent(
     load_dotenv(ENV_FILE)
     configure_tracing()
     tools = get_finance_tools(client, user_id) if client is not None else []
-    model = model or get_chat_model()
-    if tools:
-        model = model.bind_tools(tools)
+    plain_model = model or get_chat_model()
+    model = plain_model.bind_tools(tools) if tools else plain_model
     instructions = SystemMessage(system_prompt(today or date.today(), prompt))
     earlier = history_messages(history)
     known_amounts = history_amounts(history)
 
     def agent(state: AgentState) -> dict:
-        return {"messages": [model.invoke([instructions, *earlier, *state["messages"]])]}
+        # The question is checked here too, so no path reaches the model with
+        # an over-long message.
+        question = next(m for m in state["messages"] if isinstance(m, HumanMessage))
+        check_message_length(str(question.content))
+        messages = [instructions, *earlier, *state["messages"]]
+        if state.get("tool_calls_used", 0) >= MAX_TOOL_CALLS:
+            # Out of tool calls: the model gets no tools, only the data so far.
+            return {"messages": [plain_model.invoke([*messages, SystemMessage(TOOL_LIMIT_NOTE)])]}
+        return {"messages": [model.invoke(messages)]}
+
+    tool_node = ToolNode(tools, handle_tool_errors=True) if tools else None
+
+    def run_tools(state: AgentState) -> dict:
+        """Run the requested tool calls, at most MAX_TOOL_CALLS for the question."""
+        request = state["messages"][-1]
+        used = state.get("tool_calls_used", 0)
+        allowed = max(MAX_TOOL_CALLS - used, 0)
+        run, skipped = request.tool_calls[:allowed], request.tool_calls[allowed:]
+        results = []
+        if run:
+            # A failing tool returns its error to the model as a message, so
+            # the model can explain or retry instead of the whole run crashing.
+            trimmed = AIMessage(content=request.content, tool_calls=run, id=request.id)
+            results = tool_node.invoke({"messages": [*state["messages"][:-1], trimmed]})["messages"]
+        results += [ToolMessage(TOOL_NOT_RUN, tool_call_id=c["id"], name=c["name"], status="error")
+                    for c in skipped]
+        return {"messages": results, "tool_calls_used": used + len(run)}
+
+    def stop_at_limit(state: AgentState) -> dict:
+        """The model asked for tools after the limit: end with a clear message."""
+        request = state["messages"][-1]
+        refused = [ToolMessage(TOOL_NOT_RUN, tool_call_id=c["id"], name=c["name"], status="error")
+                   for c in request.tool_calls]
+        return {"messages": [*refused, AIMessage(TOOL_LIMIT_ANSWER)]}
+
+    def after_agent(state: AgentState) -> str:
+        if not state["messages"][-1].tool_calls:
+            return "check"
+        return "limit" if state.get("tool_calls_used", 0) >= MAX_TOOL_CALLS else "tools"
 
     def check(state: AgentState) -> dict:
         messages = state["messages"]
@@ -213,12 +295,12 @@ def build_agent(
     graph.add_node("agent", agent)
     graph.add_edge(START, "agent")
     if tools:
-        # A failing tool returns its error to the model as a message, so the
-        # model can explain or retry instead of the whole run crashing.
-        graph.add_node("tools", ToolNode(tools, handle_tool_errors=True))
+        graph.add_node("tools", run_tools)
+        graph.add_node("limit", stop_at_limit)
         graph.add_node("check", check)
-        graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: "check"})
+        graph.add_conditional_edges("agent", after_agent, {"tools": "tools", "limit": "limit", "check": "check"})
         graph.add_edge("tools", "agent")
+        graph.add_edge("limit", END)
         graph.add_conditional_edges("check", after_check, {"agent": "agent", END: END})
     else:
         graph.add_edge("agent", END)
@@ -243,7 +325,13 @@ def ask_agent(
     with a "please verify" note naming them, and "unverified" lists them;
     pass it back with the answer in the history. prompt is as for
     build_agent().
+
+    Raises MessageTooLong, without calling the model, if the question is over
+    MAX_MESSAGE_CHARS. At most MAX_TOOL_CALLS tool calls run; calls past it
+    are listed as failed.
     """
+    # Before anything is built or sent: an over-long question never reaches the model.
+    check_message_length(question)
     agent = build_agent(client, user_id, history, model=model, today=today, prompt=prompt)
     state = agent.invoke({"messages": [HumanMessage(question)]})
     messages = state["messages"]

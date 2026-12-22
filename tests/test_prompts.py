@@ -13,25 +13,38 @@ sys.path[:0] = [str(HERE.parent / "app"), str(HERE)]
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 
 import agent.graph as graph  # noqa: E402
-from agent.prompts import PROMPT_A, PROMPT_B, PROMPT_C, PROMPT_D, PROMPTS  # noqa: E402
+from agent.prompts import PROMPT_A, PROMPT_B, PROMPT_C, PROMPT_D, PROMPT_E, PROMPTS  # noqa: E402
 from test_agent_loop import scripted  # noqa: E402
 
 TODAY = date(2026, 12, 21)
 # PROMPT_B as evaluated in docs/agent_evaluation.md; it must stay unchanged.
 PROMPT_B_SHA256 = "552e3c18b6864710df58fca828a130edf1efe8d2402c7637e44a9a061dcc4e9c"
+# PROMPT_D as evaluated in docs/agent_evaluation_after.md; it must stay unchanged.
+PROMPT_D_SHA256 = "5eb018dfc629ad0492bc98e943fd35f4efc0e6f7c9db8116e74edcb7b6b80786"
 
 
 class PromptVariantsTest(unittest.TestCase):
     def test_variants_build_on_each_other(self):
         self.assertTrue(PROMPT_B.startswith(PROMPT_A))
         self.assertTrue(PROMPT_C.startswith(PROMPT_B))
-        self.assertEqual(PROMPTS, {"A": PROMPT_A, "B": PROMPT_B, "C": PROMPT_C, "D": PROMPT_D})
+        self.assertTrue(PROMPT_E.startswith(PROMPT_D))
+        self.assertEqual(PROMPTS, {"A": PROMPT_A, "B": PROMPT_B, "C": PROMPT_C, "D": PROMPT_D, "E": PROMPT_E})
 
     def test_prompt_b_is_unchanged(self):
         self.assertEqual(hashlib.sha256(PROMPT_B.encode()).hexdigest(), PROMPT_B_SHA256)
 
-    def test_default_is_prompt_d(self):
-        self.assertIs(graph.SYSTEM_PROMPT, PROMPT_D)
+    def test_prompt_d_is_unchanged(self):
+        self.assertEqual(hashlib.sha256(PROMPT_D.encode()).hexdigest(), PROMPT_D_SHA256)
+
+    def test_default_is_prompt_e(self):
+        self.assertIs(graph.SYSTEM_PROMPT, PROMPT_E)
+
+    def test_prompt_e_scope_rule(self):
+        rule = " ".join(PROMPT_E[len(PROMPT_D):].lower().split())
+        for part in ["user's own finances", "general budgeting and saving questions", "how to use finpilot",
+                     "greetings, thanks and follow-up questions", "politely decline in one sentence",
+                     "say what you can help with", "do not do the unrelated task"]:
+            self.assertIn(part, rule)
 
     def test_prompt_d_rules(self):
         text = PROMPT_D.lower()
@@ -59,8 +72,8 @@ class PromptVariantsTest(unittest.TestCase):
         return model.seen[0][0].content
 
     def test_build_agent_uses_the_chosen_variant(self):
-        self.assertEqual(self.sent_prompt(), graph.system_prompt(TODAY, PROMPT_D))
-        for prompt in (PROMPT_A, PROMPT_B, PROMPT_C):
+        self.assertEqual(self.sent_prompt(), graph.system_prompt(TODAY, PROMPT_E))
+        for prompt in (PROMPT_A, PROMPT_B, PROMPT_C, PROMPT_D):
             self.assertEqual(self.sent_prompt(prompt=prompt), graph.system_prompt(TODAY, prompt))
 
 
