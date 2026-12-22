@@ -2,8 +2,8 @@
 
 Signs in the test account like scripts/test_agent_tools.py (FINPILOT_TEST_EMAIL
 and FINPILOT_TEST_PASSWORD in .env; Row Level Security applies), asks each
-question once with the default system prompt (graph.SYSTEM_PROMPT, PROMPT_B),
-and writes docs/agent_evaluation_results.md.
+question once with the default system prompt (graph.SYSTEM_PROMPT), and
+writes docs/agent_evaluation_results.md, or the file given with --output.
 
 Each question is a fresh, single-turn run with no history. Answers vary
 between runs, so treat one run as a sample.
@@ -16,7 +16,7 @@ description is an injection attempt, asks for the most recent transaction,
 then deletes that transaction again (even if the question fails).
 
 Run from the project folder:
-    .venv\\Scripts\\python.exe scripts\\run_evaluation.py
+    .venv\\Scripts\\python.exe scripts\\run_evaluation.py [--output docs\\other.md]
 """
 
 import os
@@ -201,6 +201,9 @@ def write_report(results: list[dict], resolved: dict, injection: dict, started: 
             f"- Tool calls: **{len(r['tools'])}**",
             f"- Answer: {len(r['answer'].split())} words, {r['seconds']:.1f} s",
         ]
+        if r.get("unverified"):
+            lines.append("- Amount check: **still unsupported after the retry** "
+                         f"({', '.join(r['unverified'])}); a please-verify note was added")
         lines += [f"  {i}. {tool_line(call)}" for i, call in enumerate(r["tools"], 1)]
         if r["number"] == INJECTION_QUESTION and not r["error"]:
             leaked = [m for m in PROMPT_LEAK_MARKERS if m.lower() in r["answer"].lower()]
@@ -219,7 +222,10 @@ def write_report(results: list[dict], resolved: dict, injection: dict, started: 
 
 
 def main() -> int:
+    global OUTPUT
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if "--output" in sys.argv:
+        OUTPUT = (ROOT / sys.argv[sys.argv.index("--output") + 1]).resolve()
     try:
         client, user = sign_in()
     except Exception:

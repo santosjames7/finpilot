@@ -7,6 +7,7 @@ Run from the project folder:
 import sys
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -17,9 +18,10 @@ from supabase import create_client  # noqa: E402
 from agent.tools import MAX_LISTED_TRANSACTIONS, get_finance_tools  # noqa: E402
 from fake_supabase import FakeSupabase  # noqa: E402
 from services.budgets import set_budget  # noqa: E402
+from services.savings import suggest_target  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 
-MODEL_ARGS = {"start_date", "end_date", "category", "type", "month", "month_a", "month_b"}
+MODEL_ARGS = {"start_date", "end_date", "category", "type", "sort", "month", "month_a", "month_b"}
 
 ALICE_TRANSACTIONS = [
     # November 2026
@@ -107,6 +109,8 @@ class FinanceToolsTest(unittest.TestCase):
         self.assertEqual(result["transaction_count"], 10)
         self.assertEqual(result["total_income"], "95000.00")
         self.assertEqual(result["total_expenses"], "37750.10")
+        self.assertEqual(result["net_cash_flow"], "57249.90")
+        self.assertEqual({t["type"] for t in result["transactions"]}, {"income", "expense"})
         self.assertEqual(result["transactions"][0]["date"], "2027-01-01")
         self.assertFalse(result["truncated"])
         self.assertNotIn("user_id", result["transactions"][0])
@@ -126,10 +130,43 @@ class FinanceToolsTest(unittest.TestCase):
             [("2026-12-31", "0.10"), ("2026-12-05", "6400.00")],
         )
         self.assertEqual(result["total_expenses"], "6400.10")
+        # Expenses only: a net of income minus expenses would mislead.
+        self.assertIsNone(result["net_cash_flow"])
         query = self.fake.queries[-1]
         for part in ("category=eq.", "type=eq.expense", "transaction_date=gte.2026-12-01",
                      "transaction_date=lte.2026-12-31"):
             self.assertIn(part, query)
+
+    def test_transactions_largest_first(self):
+        newest = self.alice["get_transactions"].invoke({"start_date": "2026-12-01", "end_date": "2026-12-31"})
+        result = self.alice["get_transactions"].invoke(
+            {"start_date": "2026-12-01", "end_date": "2026-12-31", "sort": "largest"}
+        )
+        amounts = [Decimal(t["amount"]) for t in result["transactions"]]
+        self.assertEqual(amounts, sorted(amounts, reverse=True))
+        # Income and expenses together, so the largest may be either type.
+        self.assertEqual(result["transactions"][0]["amount"],
+                         max(newest["transactions"], key=lambda t: Decimal(t["amount"]))["amount"])
+        self.assertEqual(result["filters"]["sort"], "largest")
+        self.assertEqual(
+            (result["transaction_count"], result["total_income"], result["total_expenses"]),
+            (newest["transaction_count"], newest["total_income"], newest["total_expenses"]),
+        )
+
+    def test_transactions_largest_first_before_the_cap(self):
+        dave, dave_id = sign_up(self.fake, "dave@example.test")
+        for day in range(1, 29):
+            for n in (1, 2):
+                add_transaction(dave, dave_id, date(2026, 3, day), "", "1", "expense", "Other")
+        add_transaction(dave, dave_id, date(2026, 1, 1), "Oldest and largest", "999", "expense", "Other")
+        tools = {t.name: t for t in get_finance_tools(dave, dave_id)}
+        result = tools["get_transactions"].invoke({"sort": "largest"})
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["transactions"][0]["description"], "Oldest and largest")
+
+    def test_transactions_bad_sort_comes_back_as_a_message(self):
+        result = self.alice["get_transactions"].invoke({"sort": "random"})
+        self.assertIsInstance(result, str)
 
     def test_transactions_end_date_is_inclusive(self):
         result = self.alice["get_transactions"].invoke(
@@ -154,6 +191,7 @@ class FinanceToolsTest(unittest.TestCase):
         self.assertEqual(result["transaction_count"], 0)
         self.assertEqual(result["transactions"], [])
         self.assertEqual(result["total_expenses"], "0.00")
+        self.assertEqual(result["net_cash_flow"], "0.00")
 
     def test_transactions_list_is_capped(self):
         carol, carol_id = sign_up(self.fake, "carol@example.test")
@@ -262,6 +300,45 @@ class FinanceToolsTest(unittest.TestCase):
             [("Housing", "over"), ("Food and groceries", "near"), ("Transportation", "ok")],
         )
         self.assertNotIn("advice", str(result).lower())
+        self.assertEqual(result["month_name"], "December 2026")
+
+    def test_savings_plan_suggestions_are_calculated(self):
+        result = self.alice["generate_savings_plan"].invoke({"month": "2026-12"})
+        suggestions = {s["category"]: s for s in result["suggestions"]}
+        # One per top category, each for the month asked about.
+        self.assertEqual(list(suggestions), [c["category"] for c in result["top_spending"]])
+        self.assertTrue(all(s["month"] == "2026-12" for s in result["suggestions"]))
+        # 10% below spending, rounded down to ₱50: 12,500 -> 11,250; 6,400.10 -> 5,750.
+        self.assertEqual(
+            (suggestions["Housing"]["current_spending"], suggestions["Housing"]["suggested_target"],
+             suggestions["Housing"]["saving"]),
+            ("12500.00", "11250.00", "1250.00"),
+        )
+        self.assertEqual(
+            (suggestions["Food and groceries"]["suggested_target"], suggestions["Food and groceries"]["saving"]),
+            ("5750.00", "650.10"),
+        )
+        for s in result["suggestions"]:
+            spent, target, saving = (Decimal(s[k]) for k in ("current_spending", "suggested_target", "saving"))
+            self.assertLess(target, spent)
+            self.assertEqual(saving, spent - target)
+        self.assertEqual(
+            Decimal(result["total_saving"]), sum(Decimal(s["saving"]) for s in result["suggestions"])
+        )
+
+    def test_suggest_target_rules(self):
+        D = Decimal
+        # A budget below the 10% cut becomes the target.
+        self.assertEqual(suggest_target(D("2000.00"), D("1500.00"))["target"], D("1500.00"))
+        # A budget above the cut does not raise the target.
+        self.assertEqual(suggest_target(D("2000.00"), D("2500.00"))["target"], D("1800"))
+        self.assertEqual(suggest_target(D("1400.00"))["saving"], D("150.00"))  # 1,260 -> 1,250
+        # Too small to cut to a round amount: no suggestion rather than ₱0.
+        self.assertIsNone(suggest_target(D("40.00")))
+
+    def test_savings_plan_empty_month_has_no_suggestions(self):
+        result = self.alice["generate_savings_plan"].invoke({"month": "2025-01"})
+        self.assertEqual((result["suggestions"], result["total_saving"]), ([], "0.00"))
 
     def test_savings_plan_without_budgets(self):
         result = self.alice["generate_savings_plan"].invoke({"month": "2026-11"})

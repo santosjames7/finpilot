@@ -69,7 +69,11 @@ question = st.chat_input("Ask about your money")
 if question and question.strip():
     question = question.strip()
     show_message({"role": "user", "content": question})
-    history = [{"role": m["role"], "content": m["content"]} for m in chat]
+    # "unverified" goes back too, so a follow-up cannot reuse a flagged amount.
+    history = [
+        {"role": m["role"], "content": m["content"], "unverified": m.get("unverified", [])}
+        for m in chat
+    ]
     with st.chat_message("assistant"):
         try:
             with st.spinner("Looking at your data..."):
@@ -81,7 +85,10 @@ if question and question.strip():
         else:
             # Only a completed exchange is remembered.
             chat.append({"role": "user", "content": question})
-            chat.append(
-                {"role": "assistant", "content": result["answer"], "tools": result["tools"]}
-            )
+            chat.append({
+                "role": "assistant",
+                "content": result["answer"],
+                "tools": result["tools"],
+                "unverified": result["unverified"],
+            })
             st.rerun()

@@ -26,6 +26,7 @@ MAX_LISTED_TRANSACTIONS = 50
 MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 TransactionType = Literal["income", "expense"]
+SortOrder = Literal["newest", "largest"]
 Category = Literal[tuple(CATEGORIES["expense"] + CATEGORIES["income"])]
 
 
@@ -42,6 +43,11 @@ class TransactionsInput(BaseModel):
     )
     category: Category | None = Field(None, description="Only this category.")
     type: TransactionType | None = Field(None, description="Only income or only expenses.")
+    sort: SortOrder = Field(
+        "newest",
+        description="Row order: newest first (default), or largest amount first. "
+        "Use largest to find the biggest transactions.",
+    )
 
 
 class MonthInput(BaseModel):
@@ -80,6 +86,7 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
         end_date: date | None = None,
         category: str | None = None,
         type: str | None = None,
+        sort: str = "newest",
     ) -> dict:
         if start_date and end_date and start_date > end_date:
             return {"error": "start_date is after end_date."}
@@ -88,6 +95,10 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
         rows = list_transactions(
             client, user_id, type=type, category=category, start=start_date, end=end_date
         )
+        if sort == "largest":
+            # Sorted here, over every match and before the row cap, so the
+            # model never has to compare amounts itself. Stable: ties stay newest first.
+            rows = sorted(rows, key=lambda r: to_money(r["amount"]), reverse=True)
         income = sum((to_money(r["amount"]) for r in rows if r["type"] == "income"), Decimal("0"))
         expenses = sum((to_money(r["amount"]) for r in rows if r["type"] == "expense"), Decimal("0"))
         return {
@@ -96,10 +107,14 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
                 "end_date": end_date.isoformat() if end_date else None,
                 "category": category,
                 "type": type,
+                "sort": sort,
             },
             "transaction_count": len(rows),
             "total_income": _money(income),
             "total_expenses": _money(expenses),
+            # Income minus expenses of all matches; only meaningful when both
+            # types are included, so null with a type filter.
+            "net_cash_flow": None if type else _money(income - expenses),
             "transactions": [
                 {
                     "date": r["transaction_date"],
@@ -173,6 +188,7 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
         data = get_savings_opportunities(client, user_id, _to_month(month))
         return {
             "month": month,
+            "month_name": data["month"].strftime("%B %Y"),
             "total_income": _money(data["income"]),
             "total_expenses": _money(data["expenses"]),
             "net_cash_flow": _money(data["net"]),
@@ -206,6 +222,19 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
                 }
                 for c in data["top_spending"]
             ],
+            # Calculated here, so the model quotes them instead of doing sums.
+            "suggestions": [
+                {
+                    "category": s["category"],
+                    "month": month,
+                    "current_spending": _money(s["spent"]),
+                    "suggested_target": _money(s["target"]),
+                    "saving": _money(s["saving"]),
+                    "how_the_target_was_set": s["basis"],
+                }
+                for s in data["suggestions"]
+            ],
+            "total_saving": _money(data["total_saving"]),
         }
 
     def make(func, name: str, schema: type[BaseModel], description: str) -> BaseTool:
@@ -224,9 +253,11 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
             get_transactions,
             "get_transactions",
             TransactionsInput,
-            "List the user's transactions, newest first, with optional date range, "
-            "category and type filters. Returns the count and income and expense "
-            f"totals of all matches, and at most {MAX_LISTED_TRANSACTIONS} rows.",
+            "List the user's transactions, newest first or largest amount first, with "
+            "optional date range, category and type filters. Without a type filter the rows include both "
+            "income and expenses. Returns the count, the income and expense totals "
+            "and the net cash flow (income minus expenses; null with a type filter) "
+            f"of all matches, and at most {MAX_LISTED_TRANSACTIONS} rows.",
         ),
         make(
             analyze_spending,
@@ -255,8 +286,10 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
             generate_savings_plan,
             "generate_savings_plan",
             MonthInput,
-            "The facts to base savings suggestions on for a month: totals, budgets "
-            "over their limit, budgets near their limit, and the top 3 spending "
-            "categories with their budget status. Returns data only, no advice.",
+            "Savings figures for a month: totals, budgets over and near their limit, "
+            "the top 3 spending categories with their budget status, and for each "
+            "of those a ready-calculated suggestion: current spending, a suggested "
+            "target below it, the saving (spending minus target) and how the target "
+            "was set, plus the total saving. Quote these figures; do not recalculate.",
         ),
     ]
