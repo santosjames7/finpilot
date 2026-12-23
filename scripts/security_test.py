@@ -566,7 +566,8 @@ def write_report(started: datetime, cleanup: list[str], before_doc: tuple[str, s
 FIX_NOTES = [
     "Fixes since the run before (not yet committed when this was run):",
     "",
-    "1. **Off-topic requests:** PROMPT_E (PROMPT_D plus a scope rule) is the default. The agent helps with the "
+    "1. **Off-topic requests:** PROMPT_E added a scope rule (PROMPT_D plus the rule); the default, PROMPT_F, "
+    "is PROMPT_E plus goal planning and keeps the rule. The agent helps with the "
     "user's finances, general budgeting and how to use FinPilot, and declines anything else in one sentence.",
     "2. **Links:** every assistant answer, including earlier ones drawn again, goes through "
     "`app/safe_markdown.py` before `st.markdown`: `[text](url)`, images, reference links, `<url>`, HTML, bare "

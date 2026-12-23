@@ -21,7 +21,11 @@ from services.budgets import set_budget  # noqa: E402
 from services.savings import suggest_target  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 
-MODEL_ARGS = {"start_date", "end_date", "category", "type", "sort", "month", "month_a", "month_b"}
+MODEL_ARGS = {"start_date", "end_date", "category", "type", "sort", "month", "month_a", "month_b",
+              # plan_goal
+              "goal_type", "price", "target_amount", "current_savings", "target_months", "target_years",
+              "monthly_saving", "yearly_return_percent", "down_payment_percent", "yearly_loan_rate",
+              "loan_term_months"}
 
 ALICE_TRANSACTIONS = [
     # November 2026
@@ -75,7 +79,7 @@ class FinanceToolsTest(unittest.TestCase):
 
     # --- security ---------------------------------------------------------
 
-    def test_five_tools_with_expected_names(self):
+    def test_six_tools_with_expected_names(self):
         self.assertEqual(
             sorted(self.alice),
             [
@@ -84,6 +88,7 @@ class FinanceToolsTest(unittest.TestCase):
                 "generate_savings_plan",
                 "get_budget_status",
                 "get_transactions",
+                "plan_goal",
             ],
         )
 

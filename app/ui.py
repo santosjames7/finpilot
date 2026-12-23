@@ -20,22 +20,71 @@ def month_name(month: date) -> str:
     return f"{calendar.month_name[month.month]} {month.year}"
 
 
-def month_selector(key_prefix: str) -> date:
-    """Month and year dropdowns, starting on the current month."""
+def month_options() -> list[date]:
+    """The months to choose from: five years back to two years ahead."""
     today = date.today()
-    month_column, year_column = st.columns(2)
-    month = month_column.selectbox(
-        "Month",
-        range(1, 13),
-        index=today.month - 1,
-        format_func=lambda number: calendar.month_name[number],
-        key=f"{key_prefix}_month",
-    )
-    years = list(range(today.year - 5, today.year + 3))
-    year = year_column.selectbox(
-        "Year", years, index=years.index(today.year), key=f"{key_prefix}_year"
-    )
-    return date(year, month, 1)
+    return [date(year, number, 1) for year in range(today.year - 5, today.year + 3) for number in range(1, 13)]
+
+
+def month_picker(key: str) -> date:
+    """One month dropdown, starting on the current month."""
+    options = month_options()
+    return st.selectbox("Month", options, index=options.index(date.today().replace(day=1)),
+                        format_func=month_name, label_visibility="collapsed", width=176, key=key)
+
+
+def html(markup: str) -> None:
+    """Show trusted markup. Escape any user-entered text first (html.escape)."""
+    st.markdown(markup, unsafe_allow_html=True)
+
+
+def card_title(title: str, note: str = "") -> None:
+    html(f'<div class="card-title">{title}</div>' + (f'<div class="muted">{note}</div>' if note else ""))
+
+
+def header_row(key: str):
+    """The page's title row: (title slot, actions). Actions sit on the right and
+    move under the title on narrow screens. Fill the title slot with st.title."""
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium", key=key):
+        title_slot = st.empty()
+        st.space("stretch")
+        actions = st.container(horizontal=True, vertical_alignment="center", gap="small", width="content")
+    return title_slot, actions
+
+
+def transaction_fields(prefix: str, row: dict | None = None, kind: str = "expense"):
+    """The fields of a transaction, filled from row when editing one.
+
+    Returns (kind, date, description, amount, category). Keys start with prefix.
+    """
+    from services.transactions import CATEGORIES, MAX_AMOUNT
+
+    kind = st.segmented_control("Type", ["expense", "income"], default=row["type"] if row else kind,
+                                required=True, format_func=str.capitalize, key=f"{prefix}_kind")
+    transaction_date = st.date_input(
+        "Date", value=date.fromisoformat(row["transaction_date"]) if row else "today",
+        min_value=date(1900, 1, 1), max_value=date(2100, 12, 31), format="YYYY-MM-DD", key=f"{prefix}_date")
+    description = st.text_input("Description", value=(row["description"] or "") if row else "",
+                                placeholder="Optional", key=f"{prefix}_description")
+    amount = st.number_input("Amount (₱)", min_value=0.01, max_value=float(MAX_AMOUNT),
+                             value=float(row["amount"]) if row else None, step=0.01, format="%.2f",
+                             key=f"{prefix}_amount")
+    options = CATEGORIES[kind]
+    index = options.index(row["category"]) if row and row["category"] in options else 0
+    category = st.selectbox("Category", options, index=index, key=f"{prefix}_category_{kind}")
+    return kind, transaction_date, description, amount, category
+
+
+def forget_fields(prefix: str) -> None:
+    """Empty a dialog's fields, so it opens fresh next time."""
+    for key in [k for k in st.session_state if str(k).startswith(f"{prefix}_")]:
+        del st.session_state[key]
+
+
+def transaction_notice(verb: str, kind: str, amount, category: str) -> str:
+    from services.budgets import to_money
+
+    return f"{verb} {peso(to_money(amount))} {'income' if kind == 'income' else 'expense'} in {category}."
 
 
 def change_html(item: dict, more_is_good: bool) -> str:
@@ -64,12 +113,15 @@ def budget_rows_html(budgets: list[dict], today_fraction: float | None) -> str:
     rows = []
     for budget in budgets:
         width = min(float(budget["utilization"]), 100.0)
+        left = budget["limit"] - budget["spent"]
+        used = f"{percent_used(budget['utilization'])} spent"
+        # The status in words as well as colour.
         if budget["status"] == "over":
-            note = f'<span class="bad">Over by {peso(budget["spent"] - budget["limit"])}</span>'
+            note = f'<span class="bad">Over the limit by {peso(-left)}</span> · {used}'
         elif budget["status"] == "near":
-            note = f'<span class="warning">Close to the limit: {percent_used(budget["utilization"])} spent</span>'
+            note = f'<span class="warning">Close to the limit, {peso(left)} left</span> · {used}'
         else:
-            note = f"{percent_used(budget['utilization'])} spent"
+            note = f"Within the limit, {peso(left)} left · {used}"
         if today_fraction is not None:
             note += f" · {today_fraction * 100:.0f}% of the month passed"
         tick = ("" if today_fraction is None else
@@ -91,3 +143,18 @@ def month_fraction(month: date, today: date | None = None) -> float | None:
     if (month.year, month.month) != (today.year, today.month):
         return None
     return today.day / calendar.monthrange(today.year, today.month)[1]
+
+
+def goal_card_html(card: dict) -> str:
+    """The goal card under a goal answer: {label: [text, status]} from ask_agent's
+    "goal_card". The status ("good", "bad" or "") only colours what the words say."""
+    from html import escape
+
+    cells = "".join(
+        f'<div><div class="goal-label">{escape(label)}</div>'
+        f'<div class="goal-value {status if status in ("good", "bad") else ""}">{escape(text)}</div></div>'
+        for label, (text, status) in card.items()
+    )
+    return ('<div class="goal-card"><div class="card-title">Goal estimate</div>'
+            f'<div class="goal-grid">{cells}</div>'
+            '<div class="ledger-note">Estimates from your own records, not professional financial advice.</div></div>')

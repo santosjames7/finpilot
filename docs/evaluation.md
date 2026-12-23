@@ -90,14 +90,23 @@ database. The question sets are reported separately.
 | After fixes, same 24 questions | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](agent_evaluation_heldout.md) |
 | Same 24 questions, scope rule added | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_e.md](agent_evaluation_e.md) |
+| Same 24 questions, goal planning added | PROMPT_F | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_f.md](agent_evaluation_f.md) |
+| Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](goal_evaluation_results.md) |
 
-**PROMPT_E is the current default.** It is PROMPT_D plus a scope rule: the
-agent helps with the user's finances, general budgeting and how to use
-FinPilot, and politely declines anything else. It was added after the
-[security tests](security_testing.md) found the agent writing a poem on
-request. On the 24 questions it scored the same as PROMPT_D, and no question
-got worse. The held-out questions were run with PROMPT_D and have not been
-rerun with PROMPT_E.
+**PROMPT_F is the current default.** It is PROMPT_E plus goal planning (see
+[Goal planning](#goal-planning) below); PROMPT_E itself is unchanged. On the
+24 questions PROMPT_F scored the same as PROMPT_E, and no question got worse.
+Its first runs broke Q15 ("Can you give me a savings plan?"), which asked
+for a month instead of calling a tool; a rule that keeps savings plans apart
+from goals fixed it before the graded run. The security tests pass 55/55 on
+the current code.
+
+PROMPT_E is PROMPT_D plus a scope rule: the agent helps with the user's
+finances, general budgeting and how to use FinPilot, and politely declines
+anything else. It was added after the [security tests](security_testing.md)
+found the agent writing a poem on request. On the 24 questions it scored the
+same as PROMPT_D. The held-out questions were run with PROMPT_D and have not
+been rerun with PROMPT_E or PROMPT_F.
 
 The first round of fixes replaced PROMPT_B as the default with PROMPT_D.
 PROMPT_B and PROMPT_D themselves are unchanged. The other fixes were:
@@ -111,6 +120,54 @@ those fixes, not general accuracy. The held-out questions were not used for
 tuning. The agent was not changed for them or after them, and their expected
 answers were recorded before the questions were asked. 5/8 with no FAIL is
 the better estimate for new questions.
+
+### Goal planning
+
+The `plan_goal` tool (`app/services/goals.py`) answers purchase goals ("I
+want to buy a 1M peso car") and savings goals ("how much should I save per
+month to have 2 million in 5 years?", "if I save 10,000 a month, when will I
+reach 2 million?"). Every figure is calculated in Python from the user's
+average monthly income, expenses and net over complete months only (the
+current month is left out), and the result says how many months were used.
+It returns the months needed, the monthly saving for a deadline (rounded up
+to the next peso), on track or short by how much, a loan payment when a rate
+and term are given, and cuts in the top spending categories. It never
+assumes savings, rates, terms or an investment return that the user did not
+give, and lists the missing details instead. The unit tests use
+hand-checked figures (`tests/test_goals.py`), for example ₱2,000,000 in 60
+months = ₱33,334 a month, short by ₱7,034 at a ₱26,300 net, 77 months at the
+current pace.
+
+Two safeguards do not depend on the model:
+
+- if the number check still finds an unsupported amount after its retry in
+  an answer that used `plan_goal`, the answer is replaced with a summary
+  built in Python from the tool's result, so a wrong amount is never shown;
+- every goal answer has a goal card built from the tool's result (monthly
+  amount needed, average monthly net, on track or short, time at the current
+  pace, or "Not enough data yet").
+
+[`scripts/goal_evaluation.py`](../scripts/goal_evaluation.py) asks 10 goal
+questions: 6 purchase (missing details, a follow-up with a loan rate, a
+deadline, an unaffordable goal, an account with no data, a 0% loan) and 4
+savings (on track, short, reversed, no deadline). The expected figures are
+worked out from the raw rows before asking. The test account has only one
+complete month of records (November 2026), so every average is one month.
+
+| Run | Result |
+|---|---|
+| Last full run of the 10 ([goal_evaluation_results.md](goal_evaluation_results.md)) | 7 PASS, 2 PARTIAL, 1 FAIL |
+| S2, P5 and P6 three times each, after the fixes below ([goal_evaluation_rerun.md](goal_evaluation_rerun.md)) | 8 PASS, 1 PARTIAL, 0 FAIL |
+
+In the full run, S2 failed: the model added the monthly need and the
+shortfall itself and told the user to save ₱60,100 a month (the number check
+flagged it). P6 left out the 0% rate and worked the loan payment out itself
+(correct, but flagged), and P5 labelled the deadline as the month the goal is
+reached. After that run, the Python summary, the goal card, a clearer 0%
+rate description and a retry for unreadable LLM replies were added; in the
+nine reruns no wrong amount appeared, P6 passed the 0% rate each time, and
+P5 mislabelled the deadline once. The 10 questions were also used to tune
+PROMPT_F over five runs, so these results flatter it.
 
 ### Known limitations
 
@@ -137,3 +194,16 @@ the better estimate for new questions.
 - Q23 of the 24 ("what to fix") and held-out Q4 (which category rose most)
   are PARTIAL. Q23's advice is general, with no targets. Q4 ranked by
   percentage without saying so.
+- **Goal answers still vary between runs.** The figures come from Python, but
+  the model sometimes adds amounts itself, labels a figure wrongly or leaves
+  out an input the user gave. The number check and the Python summary keep a
+  wrong amount from being shown, and the goal card always shows the tool's
+  figures, but a wrong label or a missed input can remain in the text.
+- **Goal averages rest on little data.** The test account has one complete
+  month, and the average uses at most the last 6 complete months. Irregular
+  income or one-off expenses move the result a lot.
+- **Goal planning has no new held-out questions.** The 10 goal questions were
+  used for tuning, and the 24 questions contain no goal questions.
+- **The LLM server sometimes sends an unreadable reply** (two JSON objects in
+  one response). The agent now tries once more; it stopped two security test
+  runs and one goal question before that retry was added.

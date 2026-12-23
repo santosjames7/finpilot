@@ -11,6 +11,9 @@ What counts as a peso amount in an answer:
   29000 pesos (a minus sign is ignored);
 - a number written like money: with thousands separators (29,000) or with
   exactly two decimals (29000.00), unless it is a percentage.
+- an amount with a scale word: 2M, 1.5 million, 500k (read as 2,000,000,
+  1,500,000 and 500,000), so "2M", "2 million", "₱2,000,000" and
+  "2,000,000" are the same amount, in answers and in the data.
 Plain numbers such as counts, years and percentages are not checked.
 """
 
@@ -18,6 +21,8 @@ import json
 import re
 from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
+
+from services.goals import SCALED_AMOUNT, SCALES
 
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 _MARKED = re.compile(
@@ -39,8 +44,18 @@ def normalize(text: str) -> Decimal | None:
         return None
 
 
+def expand_scaled(text: str) -> str:
+    """Write scaled amounts out in full: '₱2M' -> '₱2,000,000.00'."""
+    def full(match: re.Match) -> str:
+        number, word, letter = match.groups()
+        return f"{Decimal(number) * SCALES[(word or letter).lower()]:,.2f}"
+
+    return SCALED_AMOUNT.sub(full, text)
+
+
 def amounts_in_answer(text: str) -> set[Decimal]:
     """The peso amounts an answer states."""
+    text = expand_scaled(text)
     found = {a or b for a, b in _MARKED.findall(text)} | set(_MONEY_LIKE.findall(text))
     return {value for value in map(normalize, found) if value is not None}
 
@@ -65,7 +80,7 @@ def amounts_in_data(text: str) -> set[Decimal]:
         elif isinstance(value, (int, float)):
             found.add(normalize(str(value)))
         else:
-            found.update(normalize(n) for n in _ANY_NUMBER.findall(str(value)))
+            found.update(normalize(n) for n in _ANY_NUMBER.findall(expand_scaled(str(value))))
 
     walk(data)
     found.discard(None)

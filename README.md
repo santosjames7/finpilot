@@ -8,7 +8,7 @@ FinPilot combines a personal finance dashboard (transactions, budgets, charts) w
 >
 > - **Built and tested:** Supabase sign-up and login, transactions (add, edit, delete, filters, CSV import), monthly budgets with warnings, the dashboard, and the AI assistant (five read-only tools, conversation memory, LangSmith traces with amounts and descriptions redacted). Tested with 97 automated tests that use a stand-in Supabase and a scripted model, plus manual runs of the agent against a real test account.
 > - **Deployed:** at the live URL below, on Streamlit Community Cloud.
-> - **Evaluated:** the agent scores 23/24 on the main evaluation questions (18/24 before fixes) and 5/8 with no FAIL on held-out questions; the security tests pass 55/55 against the real Supabase project. The default system prompt is **PROMPT_E**. Details: [`docs/evaluation.md`](docs/evaluation.md) and [`docs/security_testing.md`](docs/security_testing.md).
+> - **Evaluated:** the agent scores 23/24 on the main evaluation questions (18/24 before fixes) and 5/8 with no FAIL on held-out questions; the security tests pass 55/55 against the real Supabase project. The default system prompt is **PROMPT_F**, which adds goal planning (7/10 on 10 goal questions, used for tuning). Details: [`docs/evaluation.md`](docs/evaluation.md) and [`docs/security_testing.md`](docs/security_testing.md).
 > - **In progress:** the demo video.
 >
 > Some sections below are still marked **(planned)** and describe the original design; they are updated as each part is written up.
@@ -60,6 +60,7 @@ FinPilot combines a personal finance dashboard (transactions, budgets, charts) w
 - **Budgets:** monthly budget per category, spent vs. limit, remaining amount, utilization percentage, warnings for budgets near or over the limit, edit and delete.
 - **Dashboard:** total income, total expenses, net cash flow, spending by category, recent transactions, budget progress, month-over-month comparison. All figures come from deterministic code, never from the LLM.
 - **AI assistant:** chat interface, in the same app, backed by a tool-using agent (Section 3).
+- **Goal planning:** the assistant answers purchase goals ("I want to buy a 1M peso car") and savings goals ("how much per month for 2 million in 5 years?", "if I save 10,000 a month, when will I reach 2 million?") from the user's average monthly net over complete months. Figures are calculated in Python and shown in a goal card under the answer; missing details (savings, rates, terms) are asked for, never assumed.
 
 **Categories**
 - Expenses: Housing, Food and groceries, Transportation, Utilities, Shopping, Health, Entertainment, Education, Debt payments, Savings, Other.
@@ -89,6 +90,7 @@ A single LangGraph agent follows this loop:
 | `get_budget_status` | Budget targets, actual spending, remaining amount, utilization % |
 | `compare_monthly_spending` | Compare income, expenses, net cash flow, and category spending between two periods |
 | `generate_savings_plan` | Savings opportunities from verified summaries and budget data |
+| `plan_goal` | Purchase and savings goals against the user's average monthly net (complete months only): months needed, monthly saving for a deadline, on track or short, loan payment when a rate and term are given, reverse questions, and possible cuts |
 
 ### Rules the agent must follow
 
@@ -306,7 +308,9 @@ Graded PASS / PARTIAL / FAIL on facts, tool use and usefulness against answers w
 |---|---|---|---|---|
 | Baseline, 24 questions | PROMPT_B | 18/24 (75%) | 18 / 3 / 3 | [`docs/agent_evaluation.md`](docs/agent_evaluation.md) |
 | After fixes, same 24 | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [`docs/agent_evaluation_after.md`](docs/agent_evaluation_after.md) |
-| Scope rule added, same 24 | PROMPT_E (default) | 23/24 (96%) | 23 / 1 / 0 | [`docs/agent_evaluation_e.md`](docs/agent_evaluation_e.md) |
+| Scope rule added, same 24 | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [`docs/agent_evaluation_e.md`](docs/agent_evaluation_e.md) |
+| Goal planning added, same 24 | PROMPT_F (default) | 23/24 (96%) | 23 / 1 / 0 | [`docs/agent_evaluation_f.md`](docs/agent_evaluation_f.md) |
+| Goal planning, 10 goal questions | PROMPT_F (default) | 7/10 (70%) | 7 / 2 / 1 | [`docs/goal_evaluation_results.md`](docs/goal_evaluation_results.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [`docs/agent_evaluation_heldout.md`](docs/agent_evaluation_heldout.md) |
 
 The 24 questions were used to find the faults that were fixed, so the held-out score is the better estimate for new questions.
@@ -319,7 +323,7 @@ Same test inputs, 2 to 3 prompt variants, one justified default.
 
 Variants A (original), B (A + concrete savings suggestions, no repeated lookups) and C (B + concise structured answers) were compared on the same questions; the method, results and reasoning are in [`docs/evaluation.md`](docs/evaluation.md#prompt-comparison) and the raw answers in [`docs/prompt_comparison_results.md`](docs/prompt_comparison_results.md).
 
-**Selected default:** PROMPT_B was chosen from the first comparison of A, B and C ([`docs/evaluation.md`](docs/evaluation.md)). The current default is **PROMPT_E**: PROMPT_B's rules plus the evaluation fixes (PROMPT_D) and a scope rule from the security tests. All variants are kept in `app/agent/prompts.py`.
+**Selected default:** PROMPT_B was chosen from the first comparison of A, B and C ([`docs/evaluation.md`](docs/evaluation.md)). The current default is **PROMPT_F**: PROMPT_B's rules plus the evaluation fixes (PROMPT_D), a scope rule from the security tests (PROMPT_E) and goal planning with the `plan_goal` tool. All variants are kept in `app/agent/prompts.py`.
 
 ### Improvement iteration
 
@@ -406,6 +410,7 @@ To be completed honestly as the project progresses. Known limits already:
 - The agent can only answer from the data and tools it has; it may misread unusual phrasing.
 - Evaluation uses synthetic data, so results may not reflect real-world spending patterns.
 - Streamlit's multipage model and session state are simpler than a full frontend framework, which is a deliberate scope trade-off for a 3-week solo build.
+- Goal plans are estimates from the user's own records (at most the last 6 complete months), not financial advice; they assume no interest or investment return unless the user gives a rate, and never promise loan approval. The model's wording still varies between runs: the figures and the goal card come from Python and wrong amounts are replaced, but a mislabelled figure or a missed input can remain in the text. The 10 goal questions were used for tuning. Details: [`docs/evaluation.md`](docs/evaluation.md#goal-planning).
 
 ---
 

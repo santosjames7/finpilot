@@ -153,7 +153,9 @@ class AssistantPageTest(unittest.TestCase):
 
         self.ask(app, "And last month?")
         self.assertEqual(len(app.chat_message), 4)
-        self.assertEqual([e.label for e in app.expander], ["Tools used (1)", "No tools used"])
+        # Quiet: an answer without tools has a caption, not an expander.
+        self.assertEqual([e.label for e in app.expander], ["Tools used (1)"])
+        self.assertIn("Answered without looking up your data.", [c.value for c in app.caption])
         sent = [(m.type, m.content) for m in second.seen[0][1:]]
         self.assertEqual(sent[:2], [
             ("human", "How much did I spend on food this month?"),

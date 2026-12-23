@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from services.budgets import get_budget_status, to_money
 from services.dashboard import compare_months, get_spending_by_category
+from services.goals import plan_goal
 from services.savings import get_savings_opportunities
 from services.transactions import CATEGORIES, list_transactions
 
@@ -54,6 +55,53 @@ class MonthInput(BaseModel):
     month: str = _month_field("The month, as YYYY-MM.")
 
 
+AMOUNT_HELP = " As the user wrote it: 1000000, 1,000,000, 1M and 1 million are all accepted."
+
+
+def _amount_field(description: str):
+    return Field(None, description=description + AMOUNT_HELP)
+
+
+class GoalInput(BaseModel):
+    goal_type: Literal["purchase", "savings"] = Field(
+        description="purchase: buying something with a price (a car, a laptop, a house). "
+        "savings: reaching a savings amount, or projecting a monthly saving forward."
+    )
+    price: float | str | None = _amount_field("purchase only: the price of what the user wants to buy.")
+    target_amount: float | str | None = _amount_field(
+        "savings only: the amount the user wants to have, as the user wrote it; never an amount you "
+        "calculated. For \"how much will I have in N years\", leave it out and pass the deadline.")
+    current_savings: float | str | None = _amount_field(
+        "What the user has already saved for this. Always pass it when the user said it, also in an "
+        "earlier message; never guess.")
+    target_months: int | None = Field(None, description="Deadline in months. Use this or target_years, not both.")
+    target_years: float | None = Field(None, description="Deadline in years, for example 5 or 2.5.")
+    monthly_saving: float | str | None = _amount_field(
+        "savings only: a monthly saving the user proposes (\"if I save 10,000 a month\"). "
+        "Omit to use their average monthly net.")
+    yearly_return_percent: float | None = Field(
+        None, description="savings only: an expected yearly return in percent, only if the user gives one.")
+    down_payment_percent: float | None = Field(
+        None, description="purchase only: down payment as a percent of the price, only if the user gives one.")
+    yearly_loan_rate: float | None = Field(
+        None, description="purchase only: the loan's yearly interest rate in percent, only if the user gives one. "
+        "\"0%\", \"zero interest\", \"no interest\" and \"interest-free\" mean a rate of 0: pass 0, which is a "
+        "given rate, not a missing one.")
+    loan_term_months: int | None = Field(
+        None, description="purchase only: the loan term in months (5 years = 60), only if the user gives one.")
+
+
+def _figures(value):
+    """Decimals as text with 2 decimals, everything else as it is."""
+    if isinstance(value, Decimal):
+        return _money(value)
+    if isinstance(value, dict):
+        return {key: _figures(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_figures(item) for item in value]
+    return value
+
+
 class CompareInput(BaseModel):
     month_a: str = _month_field("The earlier or baseline month, as YYYY-MM.")
     month_b: str = _month_field("The month to compare against it, as YYYY-MM.")
@@ -79,7 +127,7 @@ def _month_label(month: date) -> str:
 
 
 def get_finance_tools(client, user_id: str) -> list[BaseTool]:
-    """Return the five finance tools, bound to this user and their client."""
+    """Return the six finance tools, bound to this user and their client."""
 
     def get_transactions(
         start_date: date | None = None,
@@ -237,6 +285,18 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
             "total_saving": _money(data["total_saving"]),
         }
 
+    def plan_goal_tool(goal_type: str, **inputs) -> dict:
+        given = {key: value for key, value in inputs.items() if value is not None}
+        if goal_type == "purchase":
+            given = {k: v for k, v in given.items() if k not in ("target_amount", "monthly_saving", "yearly_return_percent")}
+        else:
+            given = {k: v for k, v in given.items()
+                     if k not in ("price", "down_payment_percent", "yearly_loan_rate", "loan_term_months")}
+        try:
+            return _figures(plan_goal(client, user_id, goal_type, **given))
+        except ValueError as error:
+            return {"error": str(error)}
+
     def make(func, name: str, schema: type[BaseModel], description: str) -> BaseTool:
         return StructuredTool.from_function(
             func=func,
@@ -291,5 +351,22 @@ def get_finance_tools(client, user_id: str) -> list[BaseTool]:
             "of those a ready-calculated suggestion: current spending, a suggested "
             "target below it, the saving (spending minus target) and how the target "
             "was set, plus the total saving. Quote these figures; do not recalculate.",
+        ),
+        make(
+            plan_goal_tool,
+            "plan_goal",
+            GoalInput,
+            "Plan a goal against the user's own pace: their average monthly income, expenses and net "
+            "over complete months (how many months and which). purchase: the amount to save (full price "
+            "or down payment), months needed and the month it is reached, the monthly saving needed for a "
+            "deadline (rounded up to the peso) and whether they are on track or short by how much, and with "
+            "a loan rate and term the loan amount, monthly payment, total interest and what is left each "
+            "month after it. savings: the monthly saving needed for a deadline, on track or short, and if "
+            "short the extra needed, the time at the current pace and the amount saved by the deadline; "
+            "reverse questions: with target_amount and monthly_saving, months_to_reach and month_reached; with "
+            "monthly_saving (or the average net) and a deadline, amount_by_deadline; without a deadline, "
+            "amount_after_years for 1, 2, 3, 5 and 10 years; pass all three to answer both in one call. "
+            "Both list possible cuts in the top spending categories, the assumptions made, and "
+            "missing_details to ask about. Quote these figures; do not recalculate.",
         ),
     ]

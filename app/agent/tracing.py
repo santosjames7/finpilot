@@ -53,13 +53,14 @@ OLD_NAMES = {
 TRACING_SWITCHES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING")
 
 PLACEHOLDER = "[redacted]"
-SAFE_ARGUMENTS = {"start_date", "end_date", "month", "month_a", "month_b", "category", "type"}
+SAFE_ARGUMENTS = {"start_date", "end_date", "month", "month_a", "month_b", "category", "type", "goal_type"}
 TEXT_KEYS = {"content", "text"}
 
-# "₱1,234.50", "₱850", "1,234", "-500.00", "6400.10". Dates such as
-# 2026-12-01 do not match: they have no decimal point or thousands comma.
+# "₱1,234.50", "₱850", "1,234", "-500.00", "6400.10", "2M", "2 million", "500k".
+# Dates such as 2026-12-01 do not match: they have no decimal point or thousands comma.
 MONEY = re.compile(
-    r"₱\s?-?\d[\d,]*(?:\.\d+)?"
+    r"(?:₱\s?)?\b\d+(?:\.\d+)?(?:\s?(?:million|thousand|billion)\b|(?:k|K|M|Mn|mn|B)\b)"
+    r"|₱\s?-?\d[\d,]*(?:\.\d+)?"
     r"|-?\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b"
     r"|-?\b\d+\.\d{2}\b"
 )

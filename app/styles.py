@@ -40,6 +40,7 @@ section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !i
     border-radius: 8px;
     padding: 20px;
 }}
+@media (max-width: 640px) {{ [class*="st-key-card_"] {{ padding: 16px; }} }}
 .card-title {{ font-weight: 600; font-size: 1rem; color: {TEXT}; margin: 0 0 4px 0; }}
 .muted {{ color: {MUTED}; font-size: 0.875rem; }}
 .empty {{ margin: 12px 0; max-width: 560px; }}
@@ -69,6 +70,16 @@ section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !i
     .stat-grid {{ grid-template-columns: 1fr; }}
 }}
 
+/* Goal card under a goal answer: four figures, two per row (one on a phone). */
+.goal-card {{ background: #ffffff; border: 1px solid {BORDER}; border-radius: 8px; padding: 16px;
+              margin: 12px 0 8px 0; }}
+.goal-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 16px; margin-top: 8px; }}
+.goal-label {{ color: {MUTED}; font-size: 0.8125rem; font-weight: 600; }}
+.goal-value {{ font-size: 1rem; font-weight: 600; color: {TEXT}; margin-top: 4px; }}
+.goal-value.good {{ color: {GOOD}; }}
+.goal-value.bad {{ color: {BAD}; }}
+@media (max-width: 640px) {{ .goal-grid {{ grid-template-columns: 1fr; }} }}
+
 /* Ledger rows: a name and figures, with a thin bar below (categories, budgets). */
 .ledger-row {{ padding: 12px 0; border-bottom: 1px solid {TRACK}; }}
 .ledger-row:last-child {{ border-bottom: none; }}
@@ -95,6 +106,19 @@ section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !i
 
 .label {{ display: inline-block; padding: 0 8px; border: 1px solid {BORDER}; border-radius: 4px;
           font-size: 0.75rem; color: {MUTED}; line-height: 20px; white-space: nowrap; }}
+
+/* Transactions: room above the table for its hover toolbar. */
+.st-key-table_actions {{ margin-bottom: 12px; }}
+
+/* Budgets page: one row per budget, figures and bar beside the edit and delete buttons. */
+[class*="st-key-budget_row_"] {{ border-top: 1px solid {TRACK}; }}
+
+/* Assistant: "Tools used" is a quiet, small line under an answer. */
+[class*="st-key-tools_"] [data-testid="stExpander"] details {{ border: none; }}
+[class*="st-key-tools_"] [data-testid="stExpander"] summary {{
+    padding: 4px 0; font-size: 0.8125rem; color: {MUTED};
+}}
+[class*="st-key-tools_"] [data-testid="stExpander"] summary:hover {{ color: {TEXT}; }}
 
 /* Login: form first on a phone, on the right on wider screens. */
 @media (min-width: 640px) {{

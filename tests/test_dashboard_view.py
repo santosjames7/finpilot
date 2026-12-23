@@ -55,9 +55,11 @@ class HelperTest(unittest.TestCase):
 
     def test_budget_status_notes(self):
         over = budget_rows_html([budget("Fun", "1650", "1500", "over")], None)
-        self.assertIn("Over by ₱150.00", over)
+        self.assertIn("Over the limit by ₱150.00", over)
         self.assertIn("width:100.0%", over)  # the bar stops at the end of the track
-        self.assertIn("Close to the limit: 93.0% spent", budget_rows_html([budget("Bus", "1860", "2000", "near")], None))
+        self.assertIn("Close to the limit, ₱140.00 left</span> · 93.0% spent",
+                      budget_rows_html([budget("Bus", "1860", "2000", "near")], None))
+        self.assertIn("Within the limit, ₱2,150.00 left", budget_rows_html([budget("Food", "2850", "5000", "ok")], None))
 
     def test_category_is_escaped(self):
         self.assertIn("&lt;b&gt;", budget_rows_html([budget("<b>", "1", "2", "ok")], None))

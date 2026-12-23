@@ -83,7 +83,7 @@ class AgentLoopTest(unittest.TestCase):
         )
         messages = self.run_agent(model)
 
-        self.assertEqual(len(model.bound_tools), 5)
+        self.assertEqual(len(model.bound_tools), 6)
         self.assertEqual(
             [type(m).__name__ for m in messages],
             ["HumanMessage", "AIMessage", "ToolMessage", "AIMessage", "ToolMessage", "AIMessage"],

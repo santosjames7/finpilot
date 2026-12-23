@@ -1,13 +1,18 @@
+"""Transactions: the table first, with filters, add, edit, delete and CSV import.
+
+Layout rules: docs/design.md.
+"""
+
 from datetime import date
 
 import streamlit as st
 
 from db.supabase_client import get_supabase_client
 from services.auth import current_user
+from services.budgets import to_money
 from services.transactions import (
     CATEGORIES,
     CSV_COLUMNS,
-    MAX_AMOUNT,
     add_transaction,
     delete_transaction,
     import_transactions,
@@ -16,69 +21,103 @@ from services.transactions import (
     split_duplicates,
     update_transaction,
 )
+from styles import card
+from ui import (
+    card_title,
+    forget_fields,
+    header_row,
+    html,
+    peso,
+    transaction_fields,
+    transaction_notice,
+)
 
 ROWS_PER_PAGE = 20
-COLUMN_WIDTHS = [2.6, 3, 1.8, 2.4, 2.1, 1, 1]
+ROW_HEIGHT = 36
 
 st.set_page_config(layout="wide")
 
 
-def amount_input(label: str, value, key: str):
-    return st.number_input(
-        label,
-        min_value=0.01,
-        max_value=float(MAX_AMOUNT),
-        value=value,
-        step=0.01,
-        format="%.2f",
-        key=key,
-    )
+def notify(message: str) -> None:
+    """Show a message above the table after the next rerun."""
+    st.session_state["transactions_notice"] = message
 
 
-def add_section(client, user) -> None:
-    st.subheader("Add a transaction")
-    if st.session_state.pop("transaction_added", False):
-        st.success("Transaction added.")
+def table_key() -> str:
+    return f"transactions_table_{st.session_state.get('table_version', 0)}"
 
-    # The type is outside the form so the category list updates as soon as it changes.
-    kind = st.selectbox(
-        "Type",
-        ["expense", "income"],
-        format_func=str.capitalize,
-        key="transaction_type",
-    )
 
-    # A new number after each successful add gives the form fresh, empty fields,
-    # while a failed add keeps what was typed.
-    form_number = st.session_state.setdefault("transaction_form_number", 0)
+def clear_selection() -> None:
+    # A new key gives a fresh table, so no row stays ticked on screen either.
+    st.session_state["table_version"] = st.session_state.get("table_version", 0) + 1
 
-    with st.form(f"add_transaction_{form_number}"):
-        transaction_date = st.date_input(
-            "Date", format="YYYY-MM-DD", key=f"date_{form_number}"
-        )
-        description = st.text_input("Description", key=f"description_{form_number}")
-        amount = amount_input("Amount (₱)", None, f"amount_{form_number}")
-        category = st.selectbox(
-            "Category", CATEGORIES[kind], key=f"category_{kind}_{form_number}"
-        )
-        submitted = st.form_submit_button("Add transaction")
 
-    if not submitted:
+# --- Dialogs --------------------------------------------------------------------
+
+
+@st.dialog("Add transaction")
+def add_dialog(client, user) -> None:
+    kind, transaction_date, description, amount, category = transaction_fields("new")
+    if not st.button("Save", type="primary", width="stretch"):
         return
-    if transaction_date is None:
-        st.error("Enter a date.")
+    if transaction_date is None or amount is None:
+        st.error("Enter a date and an amount.")
         return
     try:
-        add_transaction(
-            client, user.id, transaction_date, description, amount, kind, category
-        )
+        add_transaction(client, user.id, transaction_date, description, amount, kind, category)
     except ValueError as error:
         st.error(str(error))
     except Exception as error:
         st.error(f"Could not add the transaction: {error}")
     else:
-        st.session_state["transaction_added"] = True
-        st.session_state["transaction_form_number"] = form_number + 1
+        forget_fields("new")
+        clear_selection()  # rows move when one is added, so a kept selection could point at another
+        notify(transaction_notice("Added", kind, amount, category))
+        st.rerun()
+
+
+@st.dialog("Edit transaction")
+def edit_dialog(client, row: dict) -> None:
+    prefix = f"edit_{row['id']}"
+    kind, transaction_date, description, amount, category = transaction_fields(prefix, row)
+    if not st.button("Save changes", type="primary", width="stretch"):
+        return
+    if transaction_date is None or amount is None:
+        st.error("Enter a date and an amount.")
+        return
+    try:
+        update_transaction(client, row["id"], transaction_date=transaction_date, description=description,
+                           amount=amount, type=kind, category=category)
+    except ValueError as error:
+        st.error(str(error))
+    except Exception as error:
+        st.error(f"Could not save the changes: {error}")
+    else:
+        forget_fields(prefix)
+        clear_selection()
+        notify(transaction_notice("Updated to", kind, amount, category))
+        st.rerun()
+
+
+@st.dialog("Delete transaction?")
+def delete_dialog(client, row: dict) -> None:
+    # st.text shows the description exactly as typed, not as Markdown.
+    st.text(f"{row['description'] or row['category']} · {row['transaction_date']} · {signed_amount(row)}")
+    st.caption("This cannot be undone.")
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        cancel = st.button("Keep it")
+        confirm = st.button("Delete", type="primary", icon=":material/delete:")
+    if cancel:
+        st.rerun()
+    if not confirm:
+        return
+    try:
+        delete_transaction(client, row["id"])
+    except Exception as error:
+        st.error(f"Could not delete the transaction: {error}")
+    else:
+        clear_selection()
+        notify(f"Deleted the {peso(to_money(row['amount']))} {row['type']} of {row['transaction_date']}.")
         st.rerun()
 
 
@@ -90,33 +129,23 @@ def preview_table(rows: list[dict]) -> None:
                 "Description": row["description"] or "",
                 "Type": row["type"].capitalize(),
                 "Category": row["category"],
-                "Amount (₱)": f"{float(row['amount']):,.2f}",
+                "Amount": peso(to_money(row["amount"])),
             }
             for row in rows
         ],
         hide_index=True,
         width="stretch",
+        column_config={"Amount": st.column_config.TextColumn(alignment="right")},
     )
 
 
-def import_section(client, user) -> None:
-    st.subheader("Import from CSV")
+@st.dialog("Import from CSV", width="large")
+def import_dialog(client, user) -> None:
     st.caption(
-        f"Columns: {', '.join(CSV_COLUMNS)}. Dates as YYYY-MM-DD, type as income "
-        "or expense, and a category from that type's list."
+        f"Columns: {', '.join(CSV_COLUMNS)}. Dates as YYYY-MM-DD, type as income or expense, "
+        "and a category from that type's list. Rows already saved are skipped."
     )
-
-    summary = st.session_state.pop("import_summary", None)
-    if summary:
-        st.success(
-            f"Imported {summary['imported']}. "
-            f"Skipped as duplicates: {summary['skipped']}. "
-            f"Rows with errors: {summary['errors']}."
-        )
-
-    # A new key after each import empties the uploader.
-    upload_number = st.session_state.setdefault("upload_number", 0)
-    file = st.file_uploader("CSV file", type="csv", key=f"csv_{upload_number}")
+    file = st.file_uploader("CSV file", type="csv", key="csv_file")
     if file is None:
         return
 
@@ -143,20 +172,15 @@ def import_section(client, user) -> None:
             for row in errors:
                 st.text(f"Line {row['line']}: {row['reason']}")
         st.dataframe(
-            [
-                {
-                    "Line": row["line"],
-                    **{name.capitalize(): row[name] for name in CSV_COLUMNS},
-                }
-                for row in errors
-            ],
+            [{"Line": row["line"], **{name.capitalize(): row[name] for name in CSV_COLUMNS}} for row in errors],
             hide_index=True,
             width="stretch",
         )
     if not new:
         st.info("There is nothing new to import.")
 
-    if not st.button("Confirm import", key="confirm_import", disabled=not new):
+    if not st.button(f"Import {len(new)} transaction(s)", type="primary", disabled=not new,
+                     key="confirm_import"):
         return
     try:
         result = import_transactions(client, user.id, valid)
@@ -166,39 +190,41 @@ def import_section(client, user) -> None:
             "importing the same file again skips those."
         )
     else:
-        st.session_state["import_summary"] = {**result, "errors": len(errors)}
-        st.session_state["upload_number"] = upload_number + 1
+        st.session_state.pop("csv_file", None)
+        clear_selection()
+        notify(f"Imported {result['imported']}. Skipped as duplicates: {result['skipped']}. "
+               f"Rows with errors: {len(errors)}.")
         st.rerun()
 
 
-def filter_controls(transactions: list[dict]) -> list[dict]:
-    """Show the filters and return the transactions that match them."""
-    from_column, to_column, type_column, category_column = st.columns(4)
-    start = from_column.date_input(
-        "From", value=None, format="YYYY-MM-DD", key="filter_from"
-    )
-    end = to_column.date_input("To", value=None, format="YYYY-MM-DD", key="filter_to")
-    kind = type_column.selectbox(
-        "Show type",
-        ["all", "income", "expense"],
-        format_func=str.capitalize,
-        key="filter_type",
-    )
-    kinds = list(CATEGORIES) if kind == "all" else [kind]
-    category = category_column.selectbox(
-        "Show category",
-        ["All"] + [name for k in kinds for name in CATEGORIES[k]],
-        key="filter_category",
-    )
+# --- Table ----------------------------------------------------------------------
 
-    if start and end and start > end:
-        st.warning("The 'From' date is after the 'To' date.")
+
+def signed_amount(row: dict) -> str:
+    amount = to_money(row["amount"])
+    return peso(amount if row["type"] == "income" else -amount)
+
+
+def filter_controls(transactions: list[dict]) -> list[dict]:
+    """The filters on one row; returns the transactions that match them."""
+    with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="filters"):
+        dates = st.date_input("Dates", value=(), format="YYYY-MM-DD", width=220, key="filter_dates")
+        kind = st.selectbox("Type", ["all", "income", "expense"], format_func=str.capitalize,
+                            width=120, key="filter_type")
+        kinds = list(CATEGORIES) if kind == "all" else [kind]
+        category = st.selectbox("Category", ["All"] + [name for k in kinds for name in CATEGORIES[k]],
+                                width=180, key="filter_category")
+
+    # A range still being picked has only its first date.
+    start = dates[0] if len(dates) > 0 else None
+    end = dates[1] if len(dates) > 1 else None
 
     # Go back to the first page whenever the filters change.
     chosen = (start, end, kind, category)
     if st.session_state.get("filter_chosen") != chosen:
         st.session_state["filter_chosen"] = chosen
         st.session_state["page_number"] = 1
+        clear_selection()
 
     return [
         row
@@ -210,153 +236,60 @@ def filter_controls(transactions: list[dict]) -> list[dict]:
     ]
 
 
-def start_action(action: str, transaction_id: str) -> None:
-    # Only one edit or delete is open at a time.
-    st.session_state["row_action"] = (action, transaction_id)
-
-
-def close_action(message: str | None = None) -> None:
-    st.session_state.pop("row_action", None)
-    if message:
-        st.session_state["row_message"] = message
-
-
-def edit_panel(client, row: dict) -> None:
-    key = f"edit_{row['id']}"
-    with st.container(border=True):
-        st.write("Edit transaction")
-        types = ["expense", "income"]
-        kind = st.selectbox(
-            "Type",
-            types,
-            index=types.index(row["type"]),
-            format_func=str.capitalize,
-            key=f"{key}_type",
-        )
-        with st.form(f"{key}_form"):
-            transaction_date = st.date_input(
-                "Date",
-                value=date.fromisoformat(row["transaction_date"]),
-                min_value=date(1900, 1, 1),
-                max_value=date(2100, 12, 31),
-                format="YYYY-MM-DD",
-                key=f"{key}_date",
-            )
-            description = st.text_input(
-                "Description",
-                value=row["description"] or "",
-                key=f"{key}_description",
-            )
-            amount = amount_input("Amount (₱)", float(row["amount"]), f"{key}_amount")
-            options = CATEGORIES[kind]
-            category = st.selectbox(
-                "Category",
-                options,
-                index=(
-                    options.index(row["category"])
-                    if row["category"] in options
-                    else 0
-                ),
-                key=f"{key}_category_{kind}",
-            )
-            save_column, cancel_column = st.columns(2)
-            save = save_column.form_submit_button("Save changes")
-            cancel = cancel_column.form_submit_button("Cancel")
-
-    if cancel:
-        close_action()
-        st.rerun()
-    if not save:
-        return
-    if transaction_date is None:
-        st.error("Enter a date.")
-        return
-    try:
-        update_transaction(
-            client,
-            row["id"],
-            transaction_date=transaction_date,
-            description=description,
-            amount=amount,
-            type=kind,
-            category=category,
-        )
-    except ValueError as error:
-        st.error(str(error))
-    except Exception as error:
-        st.error(f"Could not save the changes: {error}")
-    else:
-        close_action("Transaction updated.")
-        st.rerun()
-
-
-def delete_panel(client, row: dict) -> None:
-    with st.container(border=True):
-        st.warning("Delete this transaction? This cannot be undone.")
-        confirm_column, cancel_column = st.columns(2)
-        confirm = confirm_column.button("Yes, delete", key="confirm_delete")
-        cancel_column.button("Keep it", key="cancel_delete", on_click=close_action)
-
-    if not confirm:
-        return
-    try:
-        delete_transaction(client, row["id"])
-    except Exception as error:
-        st.error(f"Could not delete the transaction: {error}")
-    else:
-        close_action("Transaction deleted.")
-        st.rerun()
-
-
-def transaction_table(client, rows: list[dict]) -> None:
+def transaction_table(client, rows: list[dict], total: int) -> None:
     pages = (len(rows) - 1) // ROWS_PER_PAGE + 1
-    page = 1
+    if st.session_state.get("page_number", 1) > pages:  # after a delete or a filter
+        st.session_state["page_number"] = pages
+    page = st.session_state.get("page_number", 1)
+    shown = rows[(page - 1) * ROWS_PER_PAGE: page * ROWS_PER_PAGE]
+
+    # Edit and delete act on the selected row.
+    with st.container(horizontal=True, vertical_alignment="center", gap="small", key="table_actions"):
+        count = f"{len(rows)} of {total}" if len(rows) != total else f"{total}"
+        html(f'<div class="muted">{count} transaction(s). Select a row to edit or delete it.</div>')
+        st.space("stretch")
+        selection = st.session_state.get(table_key())
+        picked = selection["selection"]["rows"] if selection else []
+        row = shown[picked[0]] if picked and picked[0] < len(shown) else None
+        if st.button("Edit", icon=":material/edit:", disabled=row is None, key="edit_selected"):
+            edit_dialog(client, row)
+        if st.button("Delete", icon=":material/delete:", disabled=row is None, key="delete_selected"):
+            delete_dialog(client, row)
+
+    # The table shows stored text exactly as typed: cells are never Markdown or HTML.
+    st.dataframe(
+        [
+            {
+                "Date": row["transaction_date"],
+                "Description": row["description"] or "",
+                # The sign shows the type: income positive, expenses with a minus.
+                # Amount comes before Category so a phone shows it without scrolling.
+                "Amount": signed_amount(row),
+                "Category": row["category"],
+            }
+            for row in shown
+        ],
+        hide_index=True,
+        width="stretch",
+        row_height=ROW_HEIGHT,
+        height=(len(shown) + 1) * ROW_HEIGHT + 3,  # the whole page of rows, with no inner scrolling
+        on_select="rerun",
+        selection_mode="single-row",
+        key=table_key(),
+        column_config={
+            "Date": st.column_config.TextColumn(width="small"),
+            "Description": st.column_config.TextColumn(width=120),
+            "Amount": st.column_config.TextColumn(alignment="right"),
+        },
+    )
+
     if pages > 1:
-        if st.session_state.get("page_number", 1) > pages:
-            st.session_state["page_number"] = pages
-        page = st.number_input(
-            f"Page (of {pages})", min_value=1, max_value=pages, key="page_number"
-        )
-    st.caption(f"{len(rows)} transaction(s)")
-
-    header = st.columns(COLUMN_WIDTHS)
-    for column, title in zip(
-        header, ["Date", "Description", "Type", "Category", "Amount (₱)"]
-    ):
-        column.markdown(f"**{title}**")
-
-    action = st.session_state.get("row_action")
-    for row in rows[(page - 1) * ROWS_PER_PAGE : page * ROWS_PER_PAGE]:
-        columns = st.columns(COLUMN_WIDTHS)
-        # st.text shows user-entered text exactly as typed, not as Markdown.
-        columns[0].text(row["transaction_date"])
-        columns[1].text(row["description"] or "")
-        columns[2].text(row["type"].capitalize())
-        columns[3].text(row["category"])
-        columns[4].text(f"{float(row['amount']):,.2f}")
-        columns[5].button(
-            "",
-            icon=":material/edit:",
-            help="Edit",
-            key=f"open_edit_{row['id']}",
-            on_click=start_action,
-            args=("edit", row["id"]),
-        )
-        columns[6].button(
-            "",
-            icon=":material/delete:",
-            help="Delete",
-            key=f"open_delete_{row['id']}",
-            on_click=start_action,
-            args=("delete", row["id"]),
-        )
-        if action == ("edit", row["id"]):
-            edit_panel(client, row)
-        elif action == ("delete", row["id"]):
-            delete_panel(client, row)
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            st.number_input(f"Page (of {pages})", min_value=1, max_value=pages, width=140,
+                            key="page_number", on_change=clear_selection)
 
 
-st.title("Transactions")
+# --- Page -----------------------------------------------------------------------
 
 user = None
 if "user" in st.session_state:
@@ -368,16 +301,21 @@ if "user" in st.session_state:
     user = current_user(client)
 
 if not user:
+    st.title("Transactions")
     st.info("Please log in to see your transactions.")
     st.stop()
 
-add_section(client, user)
-import_section(client, user)
+title_slot, actions = header_row("transactions_header")
+with actions:
+    if st.button("Import CSV", icon=":material/upload_file:"):
+        import_dialog(client, user)
+    if st.button("Add transaction", type="primary", icon=":material/add:"):
+        add_dialog(client, user)
+title_slot.title("Transactions", anchor=False)
 
-st.subheader("Your transactions")
-message = st.session_state.pop("row_message", None)
-if message:
-    st.success(message)
+notice = st.session_state.pop("transactions_notice", None)
+if notice:
+    st.success(notice)
 
 try:
     transactions = list_transactions(client, user.id)
@@ -385,12 +323,21 @@ except Exception as error:
     st.error(f"Could not load your transactions: {error}")
     st.stop()
 
-if not transactions:
-    st.info("No transactions yet.")
-    st.stop()
+with card("transactions"):
+    if not transactions:
+        card_title("No transactions yet")
+        html('<div class="muted empty">Add your income and spending one by one, or import a CSV '
+             "from your bank with Import CSV above.</div>")
+        if st.button("Add transaction", icon=":material/add:", key="empty_add"):
+            add_dialog(client, user)
+        st.stop()
 
-matching = filter_controls(transactions)
-if matching:
-    transaction_table(client, matching)
-else:
-    st.info("No transactions match these filters.")
+    matching = filter_controls(transactions)
+    if matching:
+        transaction_table(client, matching, len(transactions))
+    else:
+        html('<div class="muted empty">No transactions match these filters.</div>')
+        if st.button("Clear filters", icon=":material/filter_alt_off:", key="clear_filters"):
+            for key in ("filter_dates", "filter_type", "filter_category"):
+                st.session_state.pop(key, None)
+            st.rerun()

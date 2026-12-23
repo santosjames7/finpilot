@@ -19,7 +19,16 @@ message if it still asks for tools):
 If the reply states a peso amount that appears in no tool result of this
 turn, not in the question and not earlier in the conversation, the model is
 told which amount and answers once more. If the second reply still has one,
-it is kept and ask_agent() adds a short "please verify" note.
+it is kept and ask_agent() adds a short "please verify" note, except for a
+goal answer: if the turn used plan_goal, the answer is replaced with a short
+summary built in Python from the plan_goal result (agent/goal_answer.py), so
+a wrong amount is never shown. A goal answer also carries the figures for the
+goal card under it.
+
+If the LLM server sends a reply that cannot be read (not valid JSON), the
+model call is made once more. Login, key and quota errors are not retried
+here. The retry happens inside one model step, so it runs no tools and does
+not count towards MAX_TOOL_CALLS.
 
 Memory: the caller passes the conversation so far as plain user and
 assistant messages. Nothing is stored here or in the database; only the
@@ -27,10 +36,12 @@ final answers are carried over, so figures are looked up again with the
 tools rather than reused from an earlier turn.
 """
 
+import json
 import os
 from datetime import date
 from pathlib import Path
 
+import openai
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
@@ -38,7 +49,8 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from agent.amounts import amounts_in_data, normalize, peso, unsupported_amounts
-from agent.prompts import PROMPT_E
+from agent.goal_answer import goal_card, goal_summary, parse_result
+from agent.prompts import PROMPT_F
 from agent.tools import get_finance_tools
 from agent.tracing import configure_tracing
 
@@ -50,9 +62,10 @@ REQUIRED = ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"]
 MAX_HISTORY_MESSAGES = 20
 
 # The default prompt: B (chosen in docs/evaluation.md) with fixes for the
-# failures in docs/agent_evaluation.md (D) and a scope rule from
-# docs/security_testing.md (E). All variants are in agent/prompts.py.
-SYSTEM_PROMPT = PROMPT_E
+# failures in docs/agent_evaluation.md (D), a scope rule from
+# docs/security_testing.md (E) and goal planning (F). All variants are in
+# agent/prompts.py.
+SYSTEM_PROMPT = PROMPT_F
 
 # How many times the model is asked to fix an answer with unsupported amounts.
 MAX_AMOUNT_RETRIES = 1
@@ -80,6 +93,36 @@ TOOL_LIMIT_ANSWER = (
     f"I stopped looking things up because this question needed more than {MAX_TOOL_CALLS} lookups. "
     "Please ask about one month or one topic at a time."
 )
+
+
+# A reply the client could not read. Login, key and quota errors
+# (AuthenticationError, PermissionDeniedError, RateLimitError) are not in it.
+UNREADABLE_REPLY = (json.JSONDecodeError, openai.APIResponseValidationError)
+NOT_RETRIED = (openai.AuthenticationError, openai.PermissionDeniedError, openai.RateLimitError)
+
+
+def _causes(error: BaseException):
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        error = error.__cause__ or error.__context__
+
+
+def is_unreadable_reply(error: BaseException) -> bool:
+    causes = list(_causes(error))
+    return (any(isinstance(e, UNREADABLE_REPLY) for e in causes)
+            and not any(isinstance(e, NOT_RETRIED) for e in causes))
+
+
+def invoke_model(model, messages):
+    """model.invoke(messages), made once more if the server's reply could not be read."""
+    try:
+        return model.invoke(messages)
+    except Exception as error:
+        if not is_unreadable_reply(error):
+            raise
+        return model.invoke(messages)
 
 
 class MessageTooLong(ValueError):
@@ -210,7 +253,7 @@ def build_agent(
     exist for tests.
 
     prompt is the system prompt template, one of the variants in
-    agent/prompts.py (PROMPT_E by default).
+    agent/prompts.py (PROMPT_F by default).
 
     Invoke it with {"messages": [new user message]}. The result's "messages"
     holds this turn only (the history is not repeated): the question, any
@@ -239,8 +282,8 @@ def build_agent(
         messages = [instructions, *earlier, *state["messages"]]
         if state.get("tool_calls_used", 0) >= MAX_TOOL_CALLS:
             # Out of tool calls: the model gets no tools, only the data so far.
-            return {"messages": [plain_model.invoke([*messages, SystemMessage(TOOL_LIMIT_NOTE)])]}
-        return {"messages": [model.invoke(messages)]}
+            return {"messages": [invoke_model(plain_model, [*messages, SystemMessage(TOOL_LIMIT_NOTE)])]}
+        return {"messages": [invoke_model(model, messages)]}
 
     tool_node = ToolNode(tools, handle_tool_errors=True) if tools else None
 
@@ -320,11 +363,14 @@ def ask_agent(
     """Answer one question for the signed-in user, given the conversation so far.
 
     Returns {"answer": text, "tools": [{"name", "args", "failed"}],
-    "unverified": [amount text]}, listing the tool calls of this turn in
-    order. If amounts are still unsupported after the retry, the answer ends
-    with a "please verify" note naming them, and "unverified" lists them;
-    pass it back with the answer in the history. prompt is as for
-    build_agent().
+    "unverified": [amount text], "goal_card": card or None}, listing the tool
+    calls of this turn in order. If amounts are still unsupported after the
+    retry, the answer ends with a "please verify" note naming them, and
+    "unverified" lists them; pass it back with the answer in the history. If
+    that turn used plan_goal, the answer is instead a summary built from the
+    plan_goal results (agent/goal_answer.py). "goal_card" holds the figures of
+    the last plan_goal result, as {label: [text, status]}, for the goal card;
+    None if plan_goal was not used. prompt is as for build_agent().
 
     Raises MessageTooLong, without calling the model, if the question is over
     MAX_MESSAGE_CHARS. At most MAX_TOOL_CALLS tool calls run; calls past it
@@ -343,5 +389,13 @@ def ask_agent(
         for call in message.tool_calls
     ]
     unverified = state.get("unverified") or []
-    answer = str(messages[-1].content) + (verify_note(unverified) if unverified else "")
-    return {"answer": answer, "tools": tools, "unverified": unverified}
+    goals = [result for m in messages
+             if isinstance(m, ToolMessage) and m.name == "plan_goal" and m.status != "error"
+             and (result := parse_result(m.content)) is not None]
+    if unverified and goals:
+        # Never show a goal answer with an amount that could not be checked.
+        answer = goal_summary(goals)
+    else:
+        answer = str(messages[-1].content) + (verify_note(unverified) if unverified else "")
+    card = goal_card(goals[-1]) if goals else None
+    return {"answer": answer, "tools": tools, "unverified": unverified, "goal_card": card}

@@ -1,7 +1,8 @@
 """A small in-memory stand-in for Supabase, for tests only.
 
 It answers the requests the app makes: email sign-up, sign-in and sign-out,
-and the profiles, transactions and budgets tables. Like Row Level Security, it only shows or
+and reading, adding, updating and deleting in the profiles, transactions
+and budgets tables. Like Row Level Security, it only shows or
 changes rows that belong to the signed-in caller. Amounts come back as JSON
 numbers, as PostgREST returns numeric columns.
 """
@@ -150,5 +151,35 @@ class FakeSupabase:
                 start = int(q.get("offset", ["0"])[0])
                 limit = min(int(q.get("limit", [str(fake.max_rows)])[0]), fake.max_rows)
                 self.reply(200, rows[start:start + limit])
+
+            def matching(self):
+                """The caller's rows in the table named by the path that match its id filter."""
+                url = urlparse(self.path)
+                table = fake.tables.get(url.path.removeprefix("/rest/v1/"))
+                if table is None:
+                    return None, []
+                wanted = parse_qs(url.query).get("id", [""])[0].removeprefix("eq.")
+                return table, [r for r in table if r["id"] == wanted and r["user_id"] == self.caller()]
+
+            def do_PATCH(self):
+                table, rows = self.matching()
+                if table is None:
+                    return self.reply(404, {})
+                data = self.body()
+                if "user_id" in data and data["user_id"] != self.caller():
+                    return self.denied()
+                if "amount" in data:
+                    data["amount"] = float(data["amount"])
+                for row in rows:
+                    row.update(data)
+                self.reply(200, rows)
+
+            def do_DELETE(self):
+                table, rows = self.matching()
+                if table is None:
+                    return self.reply(404, {})
+                for row in rows:
+                    table.remove(row)
+                self.reply(200, rows)
 
         return Handler

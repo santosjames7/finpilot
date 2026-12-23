@@ -99,6 +99,52 @@ The title, month picker and button share one row that wraps on narrow
 screens; the picker and button stay together. On a phone the stat figures stack
 and the recent transactions drop the category column.
 
+## Transactions
+
+- Title row: "Import CSV" (secondary) and "Add transaction" (primary).
+- One card: the filters on one row (a date range, type, category), then the
+  table. The table comes first on the page, with 20 rows per page.
+- Columns: date, description, amount, category. The amount is signed
+  (expenses with a minus), so the sign shows the type; amount comes before
+  category so a phone shows it without scrolling sideways.
+- Edit and delete act on the selected row. Add and edit open a dialog; delete
+  opens a confirmation that says it cannot be undone. After any change the
+  selection is cleared, so it can never point at a different row.
+- CSV import opens a dialog with the preview, the skipped duplicates and the
+  rows with errors before anything is saved.
+- Stored text is shown in the table as typed, never as Markdown or HTML.
+
+## Budgets
+
+- Title row: the month picker and "Set a budget" (primary), which opens a
+  dialog. Setting a category that already has a budget replaces it, and the
+  dialog says so.
+- One card: the month's totals, then one row per budget with spent, the
+  limit, what is left, a thin bar and the "today" tick, with edit and delete
+  beside it. Delete asks first.
+- Status in words as well as colour: "Within the limit, ₱x left", "Close to
+  the limit, ₱x left", "Over the limit by ₱x" (`ui.budget_rows_html`, shared
+  with the Dashboard and the login preview).
+
+## Assistant
+
+- Narrow layout. Title row with "Clear chat" (secondary, disabled while the
+  chat is empty).
+- An empty chat shows four example questions; a click asks it.
+- "Tools used (n)" is a small, collapsed line under an answer; an answer that
+  used no tools has a one-line caption instead.
+- A goal answer (one that used `plan_goal`) has a small goal card under it,
+  built in Python from the tool's result, not from the model's text: a white
+  card (1px border, 8px radius, 16px padding) titled "Goal estimate" with four
+  figures two per row (one per row on a phone): monthly amount needed, average
+  monthly net, on track or short by how much, and time at the current pace.
+  A figure that cannot be worked out says "Not enough data yet". Status is in
+  words, coloured green or red only to repeat them. The card is stored with
+  the message, so it is drawn again with earlier messages.
+- Answers keep the existing limits: links and images shown as plain text
+  (`safe_markdown.plain_links`), 1,000 characters per message, 8 tool calls
+  per question.
+
 ## Implementation notes
 
 - Each page sets its own layout with `st.set_page_config(layout=...)`;
@@ -107,5 +153,7 @@ and the recent transactions drop the category column.
 - The logo (`app/assets/finpilot_logo.svg`) is the sidebar's `st.logo` when
   logged in, and a plain image on the login page: an `st.logo` would keep a
   sidebar open there.
+- Shared pieces live in `app/ui.py` (`header_row`, `month_picker`, `card_title`,
+  `transaction_fields`, `budget_rows_html`) and `app/styles.py` (`card`).
 - Verified in the browser at 1440px, 1024px and 375px, with data and with an
-  empty account. Source Sans draws the peso sign itself (no fallback font).
+  empty account, for every page. Source Sans draws the peso sign itself (no fallback font).

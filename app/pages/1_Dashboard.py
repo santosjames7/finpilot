@@ -17,19 +17,28 @@ from services.dashboard import (
     get_spending_by_category,
     get_summary,
 )
-from services.transactions import CATEGORIES, MAX_AMOUNT, add_transaction, list_transactions
+from services.transactions import add_transaction, list_transactions
 from styles import ACCENT, BORDER, EXPENSE, MUTED, TEXT, card
-from ui import budget_rows_html, change_html, month_fraction, month_name, peso
+from ui import (
+    budget_rows_html,
+    card_title,
+    change_html,
+    forget_fields,
+    header_row,
+    html,
+    month_fraction,
+    month_name,
+    month_picker,
+    peso,
+    transaction_fields,
+    transaction_notice,
+)
 
 st.set_page_config(layout="wide")
 
 TREND_MONTHS = 6
 # Charts never zoom on the mouse wheel and show no toolbar.
 CHART_CONFIG = {"displayModeBar": False, "scrollZoom": False}
-
-
-def html(markup: str) -> None:
-    st.markdown(markup, unsafe_allow_html=True)
 
 
 def months_ending(month: date, count: int) -> list[date]:
@@ -39,28 +48,12 @@ def months_ending(month: date, count: int) -> list[date]:
     return months
 
 
-def month_options() -> list[date]:
-    """The months to choose from: five years back to two years ahead, as on the other pages."""
-    today = date.today()
-    return [date(year, number, 1) for year in range(today.year - 5, today.year + 3) for number in range(1, 13)]
-
-
-def card_title(title: str, note: str = "") -> None:
-    html(f'<div class="card-title">{title}</div>' + (f'<div class="muted">{note}</div>' if note else ""))
-
-
 # --- Add transaction ------------------------------------------------------------
 
 
 @st.dialog("Add transaction")
 def add_dialog(client, user, kind: str = "expense") -> None:
-    kind = st.segmented_control("Type", ["expense", "income"], default=kind, required=True,
-                                format_func=str.capitalize, key="add_kind")
-    transaction_date = st.date_input("Date", format="YYYY-MM-DD", key="add_date")
-    description = st.text_input("Description", key="add_description", placeholder="Optional")
-    amount = st.number_input("Amount (₱)", min_value=0.01, max_value=float(MAX_AMOUNT), value=None,
-                             step=0.01, format="%.2f", key="add_amount")
-    category = st.selectbox("Category", CATEGORIES[kind], key=f"add_category_{kind}")
+    kind, transaction_date, description, amount, category = transaction_fields("add", kind=kind)
     if not st.button("Save", type="primary", width="stretch"):
         return
     if transaction_date is None or amount is None:
@@ -73,10 +66,8 @@ def add_dialog(client, user, kind: str = "expense") -> None:
     except Exception as error:
         st.error(f"Could not add the transaction: {error}")
     else:
-        for key in ("add_kind", "add_date", "add_description", "add_amount", f"add_category_{kind}"):
-            st.session_state.pop(key, None)
-        st.session_state["dashboard_notice"] = (
-            f"Added {peso(to_money(amount))} {'income' if kind == 'income' else 'expense'} in {category}.")
+        forget_fields("add")
+        st.session_state["dashboard_notice"] = transaction_notice("Added", kind, amount, category)
         st.rerun()
 
 
@@ -227,17 +218,12 @@ if not user:
     st.stop()
 
 # Title, month and the one primary action on one row, which wraps on narrow screens.
-with st.container(horizontal=True, vertical_alignment="center", gap="medium", key="dashboard_header"):
-    title_slot = st.empty()
-    st.space("stretch")
-    with st.container(horizontal=True, vertical_alignment="center", gap="small", width="content"):
-        month = st.selectbox("Month", month_options(),
-                             index=month_options().index(date.today().replace(day=1)),
-                             format_func=month_name, label_visibility="collapsed", width=176,
-                             key="dashboard_month")
-        if st.button("Add transaction", type="primary", icon=":material/add:"):
-            add_dialog(client, user)
-title_slot.title(month_name(month))
+title_slot, actions = header_row("dashboard_header")
+with actions:
+    month = month_picker("dashboard_month")
+    if st.button("Add transaction", type="primary", icon=":material/add:"):
+        add_dialog(client, user)
+title_slot.title(month_name(month), anchor=False)
 
 notice = st.session_state.pop("dashboard_notice", None)
 if notice:
