@@ -27,6 +27,6 @@ redColor = "#b42318"
 redTextColor = "#b42318"
 chartCategoricalColors = ["#0f766e", "#9aa3ad", "#1f2328"]
 
-[theme.sidebar]
+[theme.sidebar]  # the compact page menu on a phone
 backgroundColor = "#ffffff"
 secondaryBackgroundColor = "#f5f6f7"

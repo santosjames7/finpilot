@@ -25,13 +25,15 @@ _CSS = f"""
 /* Every figure uses equal-width digits, so columns of amounts line up. */
 .stApp {{ font-variant-numeric: tabular-nums; }}
 
-/* Sidebar about 256px. */
-section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !important; }}
-/* The account and Log out button sit at the bottom of the sidebar. */
-[data-testid="stSidebarContent"] {{ display: flex; flex-direction: column; }}
-[data-testid="stSidebarUserContent"] {{ margin-top: auto; padding-bottom: 20px; }}
-.st-key-account {{ border-top: 1px solid {BORDER}; padding-top: 12px; gap: 4px; }}
-.st-key-account p {{ overflow-wrap: anywhere; }}
+/* Wide pages: content at most 1200px (plus 80px padding each side), centred.
+   The Assistant keeps Streamlit's narrow layout. */
+[data-layout="wide"] [data-testid="stMainBlockContainer"] {{ max-width: 1360px; margin: 0 auto; }}
+/* 36px between the 60px top bar and the page title (Streamlit leaves 68px). */
+[data-testid="stMainBlockContainer"] {{ padding-top: 96px; }}
+
+/* Top bar: the account menu (the email, with Log out) at the right end. */
+[data-testid="stTopNav"] {{ flex: 1; }}
+[data-testid="stTopNav"] > div:has([data-testid="stTopNavSection"]) {{ margin-left: auto; }}
 
 /* Cards: white, thin border, 20px padding, no shadow. */
 [class*="st-key-card_"] {{
@@ -121,8 +123,11 @@ section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !i
 .label {{ display: inline-block; padding: 0 8px; border: 1px solid {BORDER}; border-radius: 4px;
           font-size: 0.75rem; color: {MUTED}; line-height: 20px; white-space: nowrap; }}
 
-/* Transactions: room above the table for its hover toolbar. */
-.st-key-table_actions {{ margin-bottom: 12px; }}
+/* Transactions: the count and totals of the tab shown, beside Edit and Delete;
+   a hint and room above the table for its hover toolbar. */
+.totals {{ display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; font-size: 0.9375rem; }}
+.totals .figure {{ font-weight: 600; white-space: nowrap; }}
+.table-hint {{ margin: -4px 0 12px 0; }}
 
 /* Budgets page: one row per budget, figures and bar beside the edit and delete buttons. */
 [class*="st-key-budget_row_"] {{ border-top: 1px solid {TRACK}; }}

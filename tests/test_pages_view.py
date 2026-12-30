@@ -25,7 +25,7 @@ from fake_supabase import FakeSupabase  # noqa: E402
 from services.budgets import get_budget_status, set_budget  # noqa: E402
 from services.transactions import add_transaction, list_transactions  # noqa: E402
 from test_agent_loop import call, scripted  # noqa: E402
-from ui import month_name  # noqa: E402
+from ui import month_name, totals_html  # noqa: E402
 
 PASSWORD = "test-pass-123"
 MONTH = date.today().replace(day=1)
@@ -35,6 +35,21 @@ ACCOUNTS = ["list", "add", "edit", "delete", "budgets", "budget-edit", "empty", 
 
 def email(name):
     return f"{name}@pages.example.test"
+
+
+class TotalsTest(unittest.TestCase):
+    ROWS = [{"type": "income", "amount": "1000"}, {"type": "expense", "amount": "1500.5"}]
+
+    def test_all_shows_income_expenses_and_net(self):
+        text = totals_html(self.ROWS, None)
+        self.assertIn('<span class="muted">2 transactions</span>', text)
+        self.assertIn('Net</span> <span class="figure bad">-₱500.50</span>', text)  # negative net in red
+
+    def test_one_type_shows_one_total(self):
+        self.assertEqual(totals_html(self.ROWS[1:], "expense"),
+                         '<div class="totals"><span class="muted">1 transaction</span><span class="total">'
+                         '<span class="muted">Total</span> <span class="figure ">₱1,500.50</span></span></div>')
+        self.assertIn("₱0.00", totals_html([], "income"))
 
 
 class PagesTest(unittest.TestCase):
@@ -107,18 +122,64 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(sorted(table["Amount"]), sorted(["₱32,000.00", "-₱4,600.00", "-₱1,650.00"]))
         self.assertNotRegex(self.page_html(app), EMOJI)
 
-    def test_filters_on_one_row(self):
+    def tab(self, app, label):
+        app.session_state["transactions_tab"] = label  # what a click on the tab sets
+        app.run()
+        self.assertFalse(app.exception, app.exception)
+        return app
+
+    def test_tabs_replace_the_type_filter(self):
         app = self.open("list", "pages/2_Transactions.py")
-        self.assertEqual([w.label for w in app.main.selectbox], ["Type", "Category"])
+        self.assertEqual([t.label for t in app.tabs], ["All", "Expenses", "Income"])
+        self.assertEqual([w.label for w in app.main.selectbox], ["Category"])  # no Type filter
         self.assertEqual(len(app.date_input), 1)  # one date range
-        app.selectbox(key="filter_type").select("income").run()
+        # All (the default): count, income, expenses and net.
+        text = self.page_html(app)
+        self.assertIn('<span class="muted">3 transactions</span>', text)
+        for label, value in [("Income", "₱32,000.00"), ("Expenses", "₱6,250.00"), ("Net", "₱25,750.00")]:
+            self.assertIn(f'<span class="muted">{label}</span> <span class="figure ">{value}</span>', text)
+        self.assertEqual(len(app.selectbox(key="filter_category").options), 1 + 11 + 5)
+
+        self.tab(app, "Income")
         self.assertEqual(list(app.dataframe[0].value["Description"]), ["Salary"])
-        self.assertIn("1 of 3 transaction(s)", self.page_html(app))
+        self.assertIn('1 transaction</span><span class="total"><span class="muted">Total</span> '
+                      '<span class="figure ">₱32,000.00</span>', self.page_html(app))
+        self.assertEqual(app.selectbox(key="filter_category").options,
+                         ["All", "Salary", "Business", "Freelance", "Allowance", "Other income"])
+
+        self.tab(app, "Expenses")
+        self.assertEqual(sorted(app.dataframe[0].value["Description"]), ["Groceries", "Movies"])
+        self.assertIn("₱6,250.00", self.page_html(app))
+        self.assertNotIn("Salary", app.selectbox(key="filter_category").options)
+        app.selectbox(key="filter_category").select("Entertainment").run()
+        self.assertEqual(list(app.dataframe[0].value["Description"]), ["Movies"])
+        self.assertIn('1 transaction</span><span class="total"><span class="muted">Total</span> '
+                      '<span class="figure ">₱1,650.00</span>', self.page_html(app))
+
+        # A category that does not fit the new tab goes back to All.
+        self.tab(app, "Income")
+        self.assertEqual(app.selectbox(key="filter_category").value, "All")
         app.selectbox(key="filter_category").select("Freelance").run()
         self.assertIn("No transactions match these filters", self.page_html(app))
         self.button(app, "Clear filters").click()
         app.run()
-        self.assertEqual(len(app.dataframe[0].value), 3)
+        self.assertEqual(len(app.dataframe[0].value), 1)  # still on Income
+
+    def test_dates_stay_and_selection_clears_when_the_tab_changes(self):
+        app = self.open("list", "pages/2_Transactions.py")
+        app.date_input(key="filter_dates").set_value((MONTH, MONTH)).run()
+        self.select_row(app, "Movies")
+        self.tab(app, "Income")
+        self.assertEqual(app.date_input(key="filter_dates").value, (MONTH, MONTH))
+        self.assertTrue(self.button(app, "Edit").disabled)
+        self.assertTrue(self.button(app, "Delete").disabled)
+
+    def test_add_starts_with_the_tab_type(self):
+        for tab, kind in [("All", "expense"), ("Expenses", "expense"), ("Income", "income")]:
+            app = self.tab(self.open("list", "pages/2_Transactions.py"), tab)
+            self.button(app, "Add transaction").click()
+            app.run()
+            self.assertEqual(app.segmented_control(key="new_0_kind").value, kind, tab)
 
     def test_add_in_a_dialog(self):
         app = self.open("add", "pages/2_Transactions.py")

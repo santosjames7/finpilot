@@ -94,6 +94,27 @@ def transaction_notice(verb: str, kind: str, amount, category: str) -> str:
     return f"{verb} {peso(to_money(amount))} {'income' if kind == 'income' else 'expense'} in {category}."
 
 
+def totals_html(rows: list[dict], kind: str | None) -> str:
+    """The count and total of the rows shown: one total for one type (kind), or
+    income, expenses and net for all types (kind None)."""
+    from services.budgets import to_money
+
+    count = f"{len(rows):,} transaction{'' if len(rows) == 1 else 's'}"
+    income = sum((to_money(r["amount"]) for r in rows if r["type"] == "income"), Decimal("0.00"))
+    expenses = sum((to_money(r["amount"]) for r in rows if r["type"] == "expense"), Decimal("0.00"))
+    if kind == "income":
+        parts = [("Total", peso(income), "")]
+    elif kind == "expense":
+        parts = [("Total", peso(expenses), "")]
+    else:
+        net = income - expenses
+        parts = [("Income", peso(income), ""), ("Expenses", peso(expenses), ""),
+                 ("Net", peso(net), "bad" if net < 0 else "")]
+    figures = "".join(f'<span class="total"><span class="muted">{label}</span> '
+                      f'<span class="figure {status}">{value}</span></span>' for label, value, status in parts)
+    return f'<div class="totals"><span class="muted">{count}</span>{figures}</div>'
+
+
 def budget_left_note(budgets: list[dict], category: str, month: date) -> str:
     """What is left of category's budget in month, or "" if it has none.
 

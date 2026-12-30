@@ -29,12 +29,17 @@ from ui import (
     header_row,
     html,
     peso,
+    totals_html,
     transaction_fields,
     transaction_notice,
 )
 
 ROWS_PER_PAGE = 20
 ROW_HEIGHT = 36
+
+# The tabs replace a type filter: (label, type shown, type a new transaction starts with).
+TABS = {"All": (None, "expense"), "Expenses": ("expense", "expense"), "Income": ("income", "income")}
+TAB_KEY = "transactions_tab"
 
 st.set_page_config(layout="wide")
 
@@ -53,6 +58,16 @@ def clear_selection() -> None:
     st.session_state["table_version"] = st.session_state.get("table_version", 0) + 1
 
 
+def current_tab() -> str:
+    tab = st.session_state.get(TAB_KEY, "All")
+    return tab if tab in TABS else "All"
+
+
+def tab_categories(tab: str) -> list[str]:
+    kind = TABS[tab][0]
+    return [name for k in ([kind] if kind else list(CATEGORIES)) for name in CATEGORIES[k]]
+
+
 # --- Dialogs --------------------------------------------------------------------
 
 
@@ -63,7 +78,8 @@ def after_add(notice: str) -> None:
 
 @st.dialog("Add transaction", on_dismiss=lambda: forget_fields("new"))
 def add_dialog(client, user) -> None:
-    add_transaction_form(client, user, "new", on_saved=after_add)
+    # Starts with the type of the tab shown (expense on All).
+    add_transaction_form(client, user, "new", TABS[current_tab()][1], on_saved=after_add)
 
 
 @st.dialog("Edit transaction")
@@ -201,28 +217,28 @@ def apply_handoff() -> None:
     if not wanted:
         return
     category = wanted["category"]
+    st.session_state[TAB_KEY] = "Expenses"
     st.session_state["filter_dates"] = (wanted["start"], wanted["end"])
-    st.session_state["filter_type"] = "expense"
     st.session_state["filter_category"] = category if category in CATEGORIES["expense"] else "All"
 
 
-def filter_controls(transactions: list[dict]) -> list[dict]:
-    """The filters on one row; returns the transactions that match them."""
-    apply_handoff()
+def filter_controls(transactions: list[dict], tab: str) -> list[dict]:
+    """The filters on one row; returns the tab's transactions that match them."""
+    kind = TABS[tab][0]
+    # Dates stay when the tab changes; a category that does not fit the tab goes back to All.
+    if st.session_state.get("filter_category", "All") not in ["All"] + tab_categories(tab):
+        st.session_state["filter_category"] = "All"
     with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="filters"):
         dates = st.date_input("Dates", value=(), format="YYYY-MM-DD", width=244, key="filter_dates")
-        kind = st.selectbox("Type", ["all", "income", "expense"], format_func=str.capitalize,
-                            width=120, key="filter_type")
-        kinds = list(CATEGORIES) if kind == "all" else [kind]
-        category = st.selectbox("Category", ["All"] + [name for k in kinds for name in CATEGORIES[k]],
-                                width=180, key="filter_category")
+        category = st.selectbox("Category", ["All"] + tab_categories(tab), width=200, key="filter_category")
 
     # A range still being picked has only its first date.
     start = dates[0] if len(dates) > 0 else None
     end = dates[1] if len(dates) > 1 else None
 
-    # Go back to the first page whenever the filters change.
-    chosen = (start, end, kind, category)
+    # Back to the first page, with no row selected, whenever the tab or a filter
+    # changes: Edit and Delete can never act on a row that is no longer shown.
+    chosen = (start, end, tab, category)
     if st.session_state.get("filter_chosen") != chosen:
         st.session_state["filter_chosen"] = chosen
         st.session_state["page_number"] = 1
@@ -233,12 +249,12 @@ def filter_controls(transactions: list[dict]) -> list[dict]:
         for row in transactions
         if (start is None or row["transaction_date"] >= start.isoformat())
         and (end is None or row["transaction_date"] <= end.isoformat())
-        and (kind == "all" or row["type"] == kind)
+        and (kind is None or row["type"] == kind)
         and (category == "All" or row["category"] == category)
     ]
 
 
-def transaction_table(client, rows: list[dict], total: int) -> None:
+def transaction_table(client, rows: list[dict], tab: str) -> None:
     pages = (len(rows) - 1) // ROWS_PER_PAGE + 1
     if st.session_state.get("page_number", 1) > pages:  # after a delete or a filter
         st.session_state["page_number"] = pages
@@ -247,8 +263,7 @@ def transaction_table(client, rows: list[dict], total: int) -> None:
 
     # Edit and delete act on the selected row.
     with st.container(horizontal=True, vertical_alignment="center", gap="small", key="table_actions"):
-        count = f"{len(rows)} of {total}" if len(rows) != total else f"{total}"
-        html(f'<div class="muted">{count} transaction(s). Select a row to edit or delete it.</div>')
+        html(totals_html(rows, TABS[tab][0]))
         st.space("stretch")
         selection = st.session_state.get(table_key())
         picked = selection["selection"]["rows"] if selection else []
@@ -258,6 +273,7 @@ def transaction_table(client, rows: list[dict], total: int) -> None:
         if st.button("Delete", icon=":material/delete:", disabled=row is None, key="delete_selected"):
             delete_dialog(client, row)
 
+    html('<div class="muted table-hint">Select a row to edit or delete it.</div>')
     # The table shows stored text exactly as typed: cells are never Markdown or HTML.
     st.dataframe(
         [
@@ -325,6 +341,7 @@ except Exception as error:
     st.error(f"Could not load your transactions: {error}")
     st.stop()
 
+apply_handoff()  # before the tabs and filters are drawn
 with card("transactions"):
     if not transactions:
         card_title("No transactions yet")
@@ -334,12 +351,16 @@ with card("transactions"):
             add_dialog(client, user)
         st.stop()
 
-    matching = filter_controls(transactions)
-    if matching:
-        transaction_table(client, matching, len(transactions))
-    else:
-        html('<div class="muted empty">No transactions match these filters.</div>')
-        if st.button("Clear filters", icon=":material/filter_alt_off:", key="clear_filters"):
-            for key in ("filter_dates", "filter_type", "filter_category"):
-                st.session_state.pop(key, None)
-            st.rerun()
+    # Only the open tab runs (on_change="rerun"), so each tab draws the same filters and table.
+    tabs = dict(zip(TABS, st.tabs(list(TABS), key=TAB_KEY, on_change="rerun")))
+    tab = current_tab()
+    with tabs[tab]:
+        matching = filter_controls(transactions, tab)
+        if matching:
+            transaction_table(client, matching, tab)
+        else:
+            html('<div class="muted empty">No transactions match these filters.</div>')
+            if st.button("Clear filters", icon=":material/filter_alt_off:", key="clear_filters"):
+                for key in ("filter_dates", "filter_category"):
+                    st.session_state.pop(key, None)
+                st.rerun()

@@ -1,9 +1,9 @@
 """FinPilot's entry file (Streamlit Cloud runs this one).
 
 It decides which pages exist for this browser session. Logged out, the only
-page is the login page, with no sidebar, so a page's address opens the login
-page instead of the page. Logged in, the sidebar lists the four pages and the
-account, with a Log out button.
+page is the login page, with no navigation, so a page's address opens the login
+page instead of the page. Logged in, a top bar shows the logo, the four pages
+and an account menu (the user's email) with Log out (log_out.py).
 """
 
 from pathlib import Path
@@ -13,8 +13,7 @@ from dotenv import load_dotenv
 
 from db.supabase_client import ENV_FILE, get_supabase_client
 from login import login_page
-from safe_markdown import plain_links
-from services.auth import current_user, log_out
+from services.auth import current_user
 from styles import apply_styles
 
 load_dotenv(ENV_FILE)
@@ -31,12 +30,7 @@ PAGES = [
     st.Page("pages/4_Assistant.py", title="Assistant", icon=":material/smart_toy:", url_path="assistant"),
 ]
 
-
-def end_session() -> None:
-    """Sign out of Supabase and forget everything this session held, the chat included."""
-    log_out()
-    st.session_state.clear()
-
+LOG_OUT = st.Page("log_out.py", title="Log out", icon=":material/logout:", url_path="logout")
 
 try:
     client = get_supabase_client()
@@ -57,24 +51,19 @@ if not user:
     # The pages' addresses open the login page too (hidden, so no menu), instead
     # of Streamlit's "Page not found" message. No page code runs while logged out.
     aliases = [st.Page(login, title="Log in", url_path=path, visibility="hidden")
-               for path in ("dashboard", "transactions", "budgets", "assistant")]
+               for path in ("dashboard", "transactions", "budgets", "assistant", "logout")]
     st.navigation([st.Page(login, title="Log in", icon=":material/login:", default=True), *aliases],
                   position="hidden").run()
     st.stop()
 
-st.logo(str(LOGO), size="large")  # only when logged in: a logo keeps a sidebar
-page = st.navigation(PAGES)
+st.logo(str(LOGO), size="large")  # the left end of the top bar
+# The account menu is a section named by the email, holding Log out: on every
+# page, and in the compact menu on a phone.
+page = st.navigation({"": PAGES, user.email: [LOG_OUT]}, position="top")
 # Straight to the Dashboard after logging in, whatever address was opened.
 # Always switch, also when it is already the page shown: the browser still
 # holds the login page as its current page until then.
 if st.session_state.pop("just_logged_in", False):
     st.switch_page(PAGES[0])
-
-with st.sidebar.container(key="account"):
-    st.caption("Signed in as")
-    st.markdown(plain_links(f"**{user.email}**"))  # shown as text, not a mailto link
-    if st.button("Log out", icon=":material/logout:", width="stretch"):
-        end_session()
-        st.rerun()
 
 page.run()

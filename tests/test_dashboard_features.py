@@ -333,7 +333,7 @@ class DashboardFeaturesTest(unittest.TestCase):
         app.run()
         self.assertFalse(app.exception, app.exception)
         self.assertEqual(app.title[0].value, "Transactions")
-        self.assertEqual(app.selectbox(key="filter_type").value, "expense")
+        self.assertEqual(app.session_state["transactions_tab"], "Expenses")
         self.assertEqual(app.selectbox(key="filter_category").value, "Entertainment")
         self.assertEqual(app.date_input(key="filter_dates").value, (MONTH, LAST_DAY))
         self.assertEqual(sorted(app.dataframe[0].value["Description"]), ["Cinema", "Movies"])

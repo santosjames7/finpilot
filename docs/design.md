@@ -21,7 +21,9 @@ The visual direction and rules for FinPilot. The theme is in
 ### Space and layout
 
 - 4px grid: every margin, padding and gap is a multiple of 4px.
-- Sidebar about 256px wide.
+- No sidebar: navigation is a top bar (see Navigation).
+- Content at most 1200px wide, centred (plus 80px padding each side), on the
+  wide pages; the Assistant keeps Streamlit's narrow layout.
 - Cards: white, 1px border, 8px radius, 20px padding, no shadow.
 - Cards side by side in a row have equal heights.
 - Page order follows importance; the most important figure is the largest.
@@ -31,7 +33,7 @@ The visual direction and rules for FinPilot. The theme is in
 | Role | Colour | Use |
 |---|---|---|
 | Page background | `#f5f6f7` | behind cards |
-| Surface | `#ffffff` | cards, sidebar, inputs |
+| Surface | `#ffffff` | cards, the phone menu, inputs |
 | Secondary surface | `#eceef0` | input fields, bar tracks |
 | Border | `#dfe2e6` | 1px rules and card borders |
 | Text | `#1f2328` | body text and figures (15.8:1 on white) |
@@ -75,6 +77,18 @@ The visual direction and rules for FinPilot. The theme is in
 - Hover changes colour subtly. No looping or decorative animation.
   Streamlit's own spinner while something loads is the only exception.
 
+## Navigation
+
+- Logged in: Streamlit's top navigation (`st.navigation(position="top")`). The
+  logo (FinPilot) on the left, then Dashboard, Transactions, Budgets and
+  Assistant with icons; the current page is highlighted. At the right end, an
+  account menu labelled with the user's email, holding "Log out".
+- On a phone the bar folds into Streamlit's compact menu (the button at the top
+  left): the four pages, then the email and "Log out" right under them.
+- Log out (`app/log_out.py`) ends the Supabase session, clears all session data
+  (the chat included) and returns to the login page.
+- Logged out: no navigation at all, only the login page.
+
 ## Login page
 
 - Two columns. Left: a short headline and a preview of a budget card, labelled
@@ -114,13 +128,22 @@ and the recent transactions drop the category column.
 ## Transactions
 
 - Title row: "Import CSV" (secondary) and "Add transaction" (primary).
-- One card: the filters on one row (a date range, type, category), then the
-  table. The table comes first on the page, with 20 rows per page.
+- One card: tabs All (the default), Expenses and Income; under them the
+  filters on one row (a date range and a category), then the count and total
+  of what is shown beside Edit and Delete, then the table. The table comes
+  first on the page, with 20 rows per page.
+- The tabs replace a type filter. The count and total follow the tab and the
+  filters: on All, income, expenses and net (a negative net in red); on
+  Expenses or Income, one total. The category list holds only the categories
+  of the tab's type; one that does not fit a new tab goes back to All.
+- Changing tab keeps the dates and clears the selected row, so Edit and Delete
+  never act on a row out of view. "Add transaction" starts with the tab's
+  type (expense on All).
 - Columns: date, description, amount, category. The amount is signed
   (expenses with a minus), so the sign shows the type; amount comes before
   category so a phone shows it without scrolling sideways.
-- The Dashboard can open this page with the filters set to one category and
-  month; they are then the user's to change.
+- A category on the Dashboard opens this page on the Expenses tab, filtered
+  to that category and month; the filters are then the user's to change.
 - Edit and delete act on the selected row. Add and edit open a dialog; delete
   opens a confirmation that says it cannot be undone. After any change the
   selection is cleared, so it can never point at a different row.
@@ -170,9 +193,11 @@ and the recent transactions drop the category column.
 - Each page sets its own layout with `st.set_page_config(layout=...)`;
   `Home.py` sets none, because a layout set there as well is not applied
   reliably on reruns.
-- The logo (`app/assets/finpilot_logo.svg`) is the sidebar's `st.logo` when
-  logged in, and a plain image on the login page: an `st.logo` would keep a
-  sidebar open there.
+- The logo (`app/assets/finpilot_logo.svg`) is the top bar's `st.logo` when
+  logged in, and a plain image on the login page, which has no navigation.
+- The account menu is a navigation section named by the email; its one page,
+  Log out, is `app/log_out.py`. `app/styles.py` moves it to the right end of
+  the bar and sets the maximum content width (on `[data-layout="wide"]`).
 - The conversation and its display are in `app/chat.py`, shared by the
   Dashboard and the Assistant page.
 - Shared pieces live in `app/ui.py` (`header_row`, `month_picker`, `card_title`,

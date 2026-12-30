@@ -21,7 +21,6 @@ from supabase import create_client  # noqa: E402
 import agent.graph as graph  # noqa: E402
 import services.auth as auth  # noqa: E402
 from fake_supabase import FakeSupabase  # noqa: E402
-from safe_markdown import plain_links  # noqa: E402
 from services.budgets import set_budget  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 from ui import month_name  # noqa: E402
@@ -80,8 +79,8 @@ class NavigationTest(unittest.TestCase):
         return app
 
     def log_out(self, app):
-        next(b for b in app.sidebar.button if b.label == "Log out").click()
-        app.run()
+        # What choosing Log out in the account menu opens.
+        app.switch_page("log_out.py").run()
         return app
 
     # --- Logged out -------------------------------------------------------------
@@ -157,14 +156,23 @@ class NavigationTest(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.title[0].value, DASHBOARD)
 
-    def test_sidebar_on_every_page(self):
-        app = self.log_in(self.open_app(), A)
+    def test_top_navigation_with_an_account_menu(self):
+        # A top bar: the four pages, then a section named by the email holding Log out.
+        source = (APP / "Home.py").read_text(encoding="utf-8")
+        self.assertIn('st.navigation({"": PAGES, user.email: [LOG_OUT]}, position="top")', source)
+        self.assertIn('LOG_OUT = st.Page("log_out.py", title="Log out", icon=":material/logout:"', source)
+        self.assertNotIn("st.sidebar", source)
+
+    def test_every_page_without_a_sidebar_and_log_out_from_each(self):
         for title, path in PAGES.items():
+            app = self.log_in(self.open_app(), A)
             app.switch_page(path).run()
             self.assertFalse(app.exception, title)
             self.assertEqual(app.title[0].value, DASHBOARD if title == "Dashboard" else title)
-            self.assertEqual([b.label for b in app.sidebar.button], ["Log out"], title)
-            self.assertIn(plain_links(f"**{A}**"), [m.value for m in app.sidebar.markdown], title)
+            self.assertEqual(len(app.sidebar), 0, title)
+            self.log_out(app)
+            self.assertNotIn("user", app.session_state, title)
+            self.assertEqual([b.label for b in app.button], ["Log in", "Create account"], title)
 
     def test_pages_have_icons_and_titles(self):
         import ast
@@ -216,7 +224,7 @@ class NavigationTest(unittest.TestCase):
         self.log_out(app)
         self.log_in(app, B)
         self.assertEqual(app.title[0].value, DASHBOARD)
-        self.assertIn(plain_links(f"**{B}**"), [m.value for m in app.sidebar.markdown])
+        self.assertEqual(app.session_state["user"].email, B)
         for title, path in PAGES.items():
             app.switch_page(path).run()
             self.assertFalse(app.exception, title)
