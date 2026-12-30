@@ -177,6 +177,11 @@ class DashboardFeaturesTest(unittest.TestCase):
         app.run()  # drawn again from the shared conversation
         self.assertEqual(self.cards(app), [card])
 
+    def test_referral_note_under_the_chat(self):
+        from chat import REFERRAL_NOTE
+        app = self.open("fail")
+        self.assertIn(REFERRAL_NOTE, [c.value for c in app.caption])
+
     def test_failure_is_shown_and_not_remembered(self):
         app = self.open("fail")
         self.models[:] = [ScriptedModel(messages=iter([]), seen=[])]  # raises when asked

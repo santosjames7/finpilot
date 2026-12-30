@@ -6,7 +6,7 @@ section (app/chat.py).
 
 import streamlit as st
 
-from chat import AVATARS, MAX_MESSAGE_CHARS, ask, conversation, show_message
+from chat import AVATARS, MAX_MESSAGE_CHARS, ask, conversation, referral_note, show_message
 from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from ui import header_row, html
@@ -72,3 +72,5 @@ if question and question.strip():
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         if ask(client, user.id, question):
             st.rerun()
+
+referral_note()

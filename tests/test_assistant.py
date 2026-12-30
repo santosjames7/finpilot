@@ -165,6 +165,11 @@ class AssistantPageTest(unittest.TestCase):
         self.assertEqual(len(app.chat_message), 0)
         self.assertEqual(app.session_state["chat"], [])
 
+    def test_referral_note_under_the_chat(self):
+        from chat import REFERRAL_NOTE
+        app = self.open_page()
+        self.assertEqual([c.value for c in app.caption][-1], REFERRAL_NOTE)  # last on the page
+
     def test_failure_is_shown_and_not_remembered(self):
         app = self.open_page()
         self.models[:] = [ScriptedModel(messages=iter([]), seen=[])]  # raises when asked

@@ -36,3 +36,7 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local output not for the repository: raw evaluation output and screenshots
+q2_reproduction_raw/
+screenshots_*/

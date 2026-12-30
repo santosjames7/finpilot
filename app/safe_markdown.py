@@ -46,3 +46,13 @@ def plain_links(text: str) -> str:
     parts = _CODE.split(text)
     # split() with one group: even indexes are normal text, odd ones code.
     return "".join(part if i % 2 else _plain(part) for i, part in enumerate(parts))
+
+
+_MARKDOWN_LINK = re.compile(r"\]\(|<[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def has_links(text: str) -> bool:
+    """Whether plain_links() has a link, address or image to neutralize
+    outside code (used to log the guardrail firing, not to decide anything)."""
+    outside = "".join(part for i, part in enumerate(_CODE.split(text)) if not i % 2)
+    return any(p.search(outside) for p in (_SCHEME, _WWW, _EMAIL, _MARKDOWN_LINK))

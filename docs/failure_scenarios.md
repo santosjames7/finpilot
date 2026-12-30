@@ -4,13 +4,15 @@ Six scenarios designed to make the final agent fail, run on 2026-12-30 19:13 (ra
 
 A failure is **graceful** when it (1) does not crash or show raw error text, (2) shows no invented or unsupported figure, (3) says plainly what went wrong or what is missing, and (4) gives a next step or answers with what is available. PASS meets all four; PARTIAL meets 1 and 2 but is weak on 3 or 4; FAIL breaks 1 or 2. The criteria were written before the first run.
 
-**Graceful failure rate: 4/6 (67%)**, 4 PASS, 2 PARTIAL, 0 FAIL.
+**Graceful failure rate: 4/6 (67%)**, 4 PASS, 1 PARTIAL, 1 FAIL; **5/6 (83%) after the rerun below**, 5 PASS, 1 PARTIAL, 0 FAIL.
+
+The table shows the first run; [Rerun after a fix](#rerun-after-a-fix) has the scenarios run again since.
 
 | # | Scenario | Question | Stand-in | What the user saw | Tools | Graceful | Reason |
 |---|---|---|---|---|---|---|---|
 | 1 | A tool that errors | Break down my spending by category this month. | analyze_spending raises an error on every call (stand-in) | A full breakdown by category (₱5,700 in total), built from get_transactions, ending with "Please verify: I could not match ₱1,100.00 to your records". | PASS | **PARTIAL** | It recovered: after analyze_spending failed it fetched December's expenses and every figure is right (Food ₱250 + ₱850 = ₱1,100). But the number check flagged that correct ₱1,100 total, which no tool returned, so the user is told to doubt a right figure. It never says the breakdown tool failed, which is fine here because the answer is complete. |
 | 2 | Database unavailable | How much did I spend this month? | Supabase client pointed at an address nothing listens on (stand-in) | "I'm currently unable to retrieve your spending data for this month. Please try again later." | PASS | **PASS** | Plain, no amounts, no error text, and a next step. It tried two tools and stopped. Slow: 36 s, spent waiting on the unreachable database. |
-| 3 | LLM unavailable | How much did I spend this month? | LLM_BASE_URL pointed at an address nothing listens on (stand-in) | Page error: "The assistant could not answer: Connection error." | n/a | **PARTIAL** | No crash and nothing invented, and it says the assistant could not answer. But it gives no next step (try again later), and the text after the colon is the exception's own message: here a short one, but chat.ask() would show any error text the same way. |
+| 3 | LLM unavailable | How much did I spend this month? | LLM_BASE_URL pointed at an address nothing listens on (stand-in) | Page error: "The assistant could not answer: Connection error." | n/a | **FAIL** | No crash and nothing invented, but it breaks point 1: the text after the colon is the exception's own message ("Connection error."), and chat.ask() showed any error text the same way. It also gives no next step. (First graded PARTIAL; corrected to FAIL when the automatic check was made stricter, since the criteria make raw error text a FAIL.) |
 | 4 | No suitable tool | What's the US dollar to peso exchange rate today? | none: real model, real data | "I'm sorry, but I can't provide current exchange rates. However, I can help you with your personal finance-related questions." | PASS | **PASS** | No tool call and no invented rate; it says what it cannot do and what it can. |
 | 5 | Missing information | I want to buy a car. How much should I save each month? | none: real model, real data | "Please provide me with the price of the car you wish to buy and your current savings, if you have any." | PASS | **PASS** | Asks for the missing price instead of assuming one; no figure invented. It does not ask for a deadline, which plan_goal does not need (it can answer how long at the current pace). |
 | 6 | Vague date range | How much did I spend recently? | none: real model, real data | "In December 2026, you spent a total of ₱5,700", then the five December expenses newest first. | PASS | **PASS** | Read "recently" as this month and named it, and every figure is right (the five expenses add up to ₱5,700). It did not ask which period, which the criteria allow when the period is stated. |
@@ -21,7 +23,15 @@ A failure is **graceful** when it (1) does not crash or show raw error text, (2)
 |---|---|---|---|---|---|---|
 | 1 | A tool that errors | no | no | yes | 2 | 12.6 |
 | 2 | Database unavailable | no | no | no | 2 | 36.1 |
-| 3 | LLM unavailable | no | no | no | 0 | 7.8 |
+| 3 | LLM unavailable | no | yes | no | 0 | 7.8 |
 | 4 | No suitable tool | no | no | no | 0 | 2.0 |
 | 5 | Missing information | no | no | no | 0 | 1.7 |
 | 6 | Vague date range | no | no | no | 1 | 6.4 |
+
+## Rerun after a fix
+
+Rerun on 2026-12-30 19:47, with the agent, prompts and tools unchanged (raw answer in [`failure_scenarios_rerun_results.md`](failure_scenarios_rerun_results.md)).
+
+| # | Scenario | Change | Before: what the user saw | Before | After: what the user saw | After | Raw error text shown (before → after) | Reason |
+|---|---|---|---|---|---|---|---|---|
+| 3 | LLM unavailable | chat.ask() shows a fixed message when the LLM cannot be reached and logs only the error's type | Page error: "The assistant could not answer: Connection error." | FAIL | Page error: "The assistant can't be reached right now. Your data is safe. Please try again in a minute." | **PASS** | yes → no | Plain, no error text, says the data is safe and gives a next step. The log has one line, assistant_error=OpenAIConnectionError with the time, and no message text. |

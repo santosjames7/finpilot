@@ -11,7 +11,8 @@ scripts/failure_scenarios.py, and writes docs/evaluation_metrics.md:
                              of the peso amounts stated in answers that the
                              data supports
     Average response time    seconds per question, as recorded by the run
-    Graceful failure rate    failure scenarios graded PASS (final agent only)
+    Graceful failure rate    failure scenarios graded PASS (final agent only), at
+                             the first run and after any rerun
 
 Run from the project folder:
     .venv\\Scripts\\python.exe scripts\\evaluation_metrics.py
@@ -88,9 +89,12 @@ def main() -> int:
         expected, extra = build(transactions, budgets, started.date())
         results.append((name, detail, report, info, metrics(grade(answers, review, expected, extra))))
 
-    scenarios = failure_scenarios.grade()
-    graceful = sum(s["graceful"] == "PASS" for s in scenarios)
-    graceful_partial = sum(s["graceful"] == "PARTIAL" for s in scenarios)
+    scenario_grades = failure_scenarios.grade()
+    first, scenarios = scenario_grades["before"], scenario_grades["after"]
+    count = lambda grades, g: sum(s["graceful"] == g for s in grades)  # noqa: E731
+    graceful, graceful_partial, graceful_fail = (count(scenarios, g) for g in ("PASS", "PARTIAL", "FAIL"))
+    first_pass, first_partial, first_fail = (count(first, g) for g in ("PASS", "PARTIAL", "FAIL"))
+    rerun_names = ", ".join(s["name"] for s in scenarios if s["key"] in scenario_grades["reruns"])
     judged = [s for s in scenarios if s["tools"] != "n/a"]
     scenario_tools = sum(s["tools"] == "PASS" for s in judged)
     scenario_time = statistics.mean(s["seconds"] for s in scenarios)
@@ -124,7 +128,9 @@ def main() -> int:
         row("Tool calls per question", lambda m: f"{m['calls']:.2f}"),
         row("Edge-case questions passed (Q8, Q18–Q20)", lambda m: share(m["edge"], len(EDGE_CASES))),
         f"| **Graceful failure rate** (6 failure scenarios) | not run | not run | not run | "
-        f"{share(graceful, len(scenarios))}, {graceful_partial} PARTIAL |",
+        f"{share(first_pass, len(first))}, {first_partial} PARTIAL, {first_fail} FAIL"
+        + (f"; **{share(graceful, len(scenarios))}** after the fix ({rerun_names} rerun)"
+           if scenario_grades["reruns"] else "") + " |",
         "",
         "Grades per question: " + ", ".join(f"[{name}]({report})" for name, _, report, *_ in results)
         + "; failure scenarios: [failure_scenarios.md](failure_scenarios.md). The failure scenarios also had "
@@ -137,7 +143,10 @@ def main() -> int:
     for name, detail, report, info, m in results:
         lines.append(f"- {name}: " + ("none." if not m["fails"] else "; ".join(
             f"Q{r['number']} ({r['question']}): {r['reason']}" for r in m["fails"])))
-    lines += [f"- Failure scenarios: {'none' if graceful + graceful_partial == len(scenarios) else 'see the table'}.",
+    lines += ["- Failure scenarios: " + "; ".join(
+        f"{s['name']} at the first run ({s['reason']})" for s in first if s["graceful"] == "FAIL")
+        + ("; fixed in the rerun." if graceful_fail == 0 and first_fail else ".") if first_fail else
+        "- Failure scenarios: none.",
               ""]
     base = results[0][-1]
     lines += [
@@ -166,10 +175,13 @@ def main() -> int:
         "final), so the amount check and its occasional retry did not slow answers noticeably. Long multi-part "
         "answers are the slowest (about 11 s for Q23). Times include network delay to the LLM and Supabase and "
         "vary between runs.",
-        f"- **Graceful failure rate** is {share(graceful, len(scenarios))}, with {graceful_partial} PARTIAL and no "
-        "FAIL: in all six scenarios nothing crashed and no invented figure was shown. The two PARTIALs are a "
-        "false \"please verify\" on a correct sum after a tool error, and the LLM-down message, which shows the "
-        "exception's text and no next step. It was not measured for the baseline: these scenarios did not exist "
+        f"- **Graceful failure rate** was {share(first_pass, len(first))} at the first run, with "
+        f"{first_partial} PARTIAL and {first_fail} FAIL, and is {share(graceful, len(scenarios))} after the fix. "
+        "Nothing crashed and no invented figure was shown in any scenario. The FAIL was the LLM-down message, "
+        "which showed the exception's own text (\"Connection error.\") and no next step; `chat.ask()` now shows "
+        "a fixed message and logs only the error's type, and the rerun passed. The remaining PARTIAL is a "
+        "false \"please verify\" on a correct sum after a tool error. It was not measured for the baseline: "
+        "these scenarios did not exist "
         "then, and measuring it would mean running the old code again. The closest baseline data, the four "
         f"edge-case questions inside the 24, passed {share(base['edge'], len(EDGE_CASES))}.",
         "- **Limits.** One run per question and scenario; the 24 questions were used to find and fix faults, so "
@@ -183,7 +195,8 @@ def main() -> int:
               f"facts={m['facts']} amounts={m['amounts'] - m['unsupported']}/{m['amounts']} "
               f"mean={m['mean']:.2f}s median={m['median']:.2f}s max={m['max']:.1f}s calls={m['calls']:.2f} "
               f"edge={m['edge']}/4")
-    print(f"graceful={graceful}/{len(scenarios)} partial={graceful_partial} scenario tools={scenario_tools}/"
+    print(f"graceful first={first_pass}/{len(first)} ({first_partial} partial, {first_fail} fail) "
+          f"after={graceful}/{len(scenarios)} partial={graceful_partial} scenario tools={scenario_tools}/"
           f"{len(judged)} scenario mean={scenario_time:.1f}s")
     print(f"\nWrote {OUTPUT.relative_to(ROOT)}.")
     return 0

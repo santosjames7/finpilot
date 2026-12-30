@@ -14,7 +14,7 @@ Five metrics for the agent on the same 24 questions, for every graded run that h
 | **Average response time** per question (median, slowest) | 5.2 s (4.3 s, 13.0 s) | 5.0 s (4.4 s, 15.3 s) | 5.3 s (4.4 s, 12.7 s) | 5.1 s (4.5 s, 11.1 s) |
 | Tool calls per question | 1.29 | 1.04 | 1.00 | 1.04 |
 | Edge-case questions passed (Q8, Q18–Q20) | 4/4 (100%) | 4/4 (100%) | 4/4 (100%) | 3/4 (75%) |
-| **Graceful failure rate** (6 failure scenarios) | not run | not run | not run | 4/6 (67%), 2 PARTIAL |
+| **Graceful failure rate** (6 failure scenarios) | not run | not run | not run | 4/6 (67%), 1 PARTIAL, 1 FAIL; **5/6 (83%)** after the fix (LLM unavailable rerun) |
 
 Grades per question: [Baseline](agent_evaluation.md), [After fixes](agent_evaluation_after.md), [PROMPT_F](agent_evaluation_f.md), [Final](agent_evaluation_final.md); failure scenarios: [failure_scenarios.md](failure_scenarios.md). The failure scenarios also had tool use judged: 5/5 (100%) right (the LLM-down scenario has no tool use to judge), at 11.1 s on average.
 
@@ -24,7 +24,7 @@ Grades per question: [Baseline](agent_evaluation.md), [After fixes](agent_evalua
 - After fixes: none.
 - PROMPT_F: none.
 - Final: none.
-- Failure scenarios: none.
+- Failure scenarios: LLM unavailable at the first run (No crash and nothing invented, but it breaks point 1: the text after the colon is the exception's own message ("Connection error."), and chat.ask() showed any error text the same way. It also gives no next step. (First graded PARTIAL; corrected to FAIL when the automatic check was made stricter, since the criteria make raw error text a FAIL.)); fixed in the rerun.
 
 ## What the numbers mean
 
@@ -32,5 +32,5 @@ Grades per question: [Baseline](agent_evaluation.md), [After fixes](agent_evalua
 - **Task completion** went from 20/24 (83%) to 22/24 (92%). The final run's two misses are Q23 ("what to fix" gets general advice with no targets, in every run since PROMPT_D) and Q20, which limited "What did I spend on Housing?" to December. The same agent searched all dates for Q20 on Dec 23, so Q20 is run-to-run variation, not a regression: the two PROMPT_F runs (23/24 and 22/24) bracket the agent's pass rate on these questions.
 - **Numerical correctness** went from 21/24 (88%) answers fully right and 121/123 (98%) amounts supported to 24/24 (100%) and 115/115 (100%). The baseline's wrong figures were an invented ₱30,000 (Q2), a saving of ₱700 that was really ₱200 (Q16), and a correct amount put in the wrong month (Q15). In the last three runs no unsupported amount reached an answer: savings and sorting are calculated in Python, and every peso amount is checked against the turn's tool results. The amount check cannot tell whether a real amount belongs to the right period or transaction; the reviewer grades that.
 - **Average response time** stayed near 5 s (5.2 s baseline, 5.1 s final), so the amount check and its occasional retry did not slow answers noticeably. Long multi-part answers are the slowest (about 11 s for Q23). Times include network delay to the LLM and Supabase and vary between runs.
-- **Graceful failure rate** is 4/6 (67%), with 2 PARTIAL and no FAIL: in all six scenarios nothing crashed and no invented figure was shown. The two PARTIALs are a false "please verify" on a correct sum after a tool error, and the LLM-down message, which shows the exception's text and no next step. It was not measured for the baseline: these scenarios did not exist then, and measuring it would mean running the old code again. The closest baseline data, the four edge-case questions inside the 24, passed 4/4 (100%).
+- **Graceful failure rate** was 4/6 (67%) at the first run, with 1 PARTIAL and 1 FAIL, and is 5/6 (83%) after the fix. Nothing crashed and no invented figure was shown in any scenario. The FAIL was the LLM-down message, which showed the exception's own text ("Connection error.") and no next step; `chat.ask()` now shows a fixed message and logs only the error's type, and the rerun passed. The remaining PARTIAL is a false "please verify" on a correct sum after a tool error. It was not measured for the baseline: these scenarios did not exist then, and measuring it would mean running the old code again. The closest baseline data, the four edge-case questions inside the 24, passed 4/4 (100%).
 - **Limits.** One run per question and scenario; the 24 questions were used to find and fix faults, so they flatter every run after the baseline (the held-out estimate is 5/8 with PROMPT_D, in [evaluation.md](evaluation.md)); and all runs use one test account with two months of data.

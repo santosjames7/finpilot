@@ -124,8 +124,8 @@ The visual direction and rules for FinPilot. The theme is in
    a wider column); the three fill the row with no gap. Each change is "vs last
    month". On a medium screen net takes the full row above the other two.
 4. "Ask FinPilot": a question box, three example questions (a click asks
-   it), the latest question and answer with its goal card, and "Open full
-   chat". It shares the conversation with the Assistant page through
+   it), the latest question and answer with its goal card, the advice and
+   referral note as a caption, and "Open full chat". It shares the conversation with the Assistant page through
    `app/chat.py`, so the same limits, plain links and number check apply. It is
    a fragment: asking redraws only this card. While it loads, the question and
    Streamlit's spinner take the previous answer's place.
@@ -226,6 +226,10 @@ and the recent transactions drop the category column.
 - An empty chat shows four example questions; a click asks it.
 - "Tools used (n)" is a small, collapsed line under an answer; an answer that
   used no tools has a one-line caption instead.
+- Under the chat, always: a muted caption, "Estimates for budgeting, not
+  professional advice. For investments, debt or taxes, ask a licensed
+  adviser. For suspected fraud, contact your bank." (`chat.referral_note()`,
+  the same on the Dashboard).
 - A goal answer (one that used `plan_goal`) has a small goal card under it,
   built in Python from the tool's result, not from the model's text: a white
   card (1px border, 8px radius, 16px padding) titled "Goal estimate" with four

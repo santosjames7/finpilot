@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from add_form import add_transaction_form
-from chat import MAX_MESSAGE_CHARS, ask, conversation, latest_exchange, show_message
+from chat import MAX_MESSAGE_CHARS, ask, conversation, latest_exchange, referral_note, show_message
 from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from services.budgets import get_budget_status, month_start, next_month, to_money
@@ -103,6 +103,7 @@ def ask_section(client, user) -> None:
             with area.container():
                 for number, message in enumerate(latest_exchange(conversation())):
                     show_message(message, f"dashboard_{number}")
+        referral_note()
         st.page_link("pages/4_Assistant.py", label="Open full chat", icon=":material/forum:")
 
 

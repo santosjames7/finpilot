@@ -48,6 +48,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
+import events
 from agent.amounts import amounts_in_data, normalize, peso, unsupported_amounts
 from agent.goal_answer import goal_card, goal_summary, parse_result
 from agent.prompts import PROMPT_F
@@ -125,6 +126,16 @@ def invoke_model(model, messages):
         return model.invoke(messages)
 
 
+def rejected_input(message) -> bool:
+    """A tool result that refused its arguments ({"error": ...}, such as a
+    start date after the end date or a goal amount out of range)."""
+    try:
+        content = json.loads(str(message.content))
+    except (ValueError, TypeError):
+        return False
+    return isinstance(content, dict) and set(content) == {"error"}
+
+
 class MessageTooLong(ValueError):
     """A question over MAX_MESSAGE_CHARS; the message is safe to show the user."""
 
@@ -137,6 +148,7 @@ class MessageTooLong(ValueError):
 
 def check_message_length(text: str) -> None:
     if len(text) > MAX_MESSAGE_CHARS:
+        events.guardrail_fired("message_too_long")
         raise MessageTooLong(len(text))
 
 
@@ -299,12 +311,17 @@ def build_agent(
             # the model can explain or retry instead of the whole run crashing.
             trimmed = AIMessage(content=request.content, tool_calls=run, id=request.id)
             results = tool_node.invoke({"messages": [*state["messages"][:-1], trimmed]})["messages"]
+        if any(rejected_input(m) for m in results):
+            events.guardrail_fired("tool_input_rejected")
+        if skipped:
+            events.guardrail_fired("tool_call_limit")
         results += [ToolMessage(TOOL_NOT_RUN, tool_call_id=c["id"], name=c["name"], status="error")
                     for c in skipped]
         return {"messages": results, "tool_calls_used": used + len(run)}
 
     def stop_at_limit(state: AgentState) -> dict:
         """The model asked for tools after the limit: end with a clear message."""
+        events.guardrail_fired("tool_call_limit")
         request = state["messages"][-1]
         refused = [ToolMessage(TOOL_NOT_RUN, tool_call_id=c["id"], name=c["name"], status="error")
                    for c in request.tool_calls]
@@ -325,6 +342,7 @@ def build_agent(
         )
         if not missing:
             return {"unverified": []}
+        events.guardrail_fired("amount_check")
         retries = state.get("amount_retries", 0)
         if retries < MAX_AMOUNT_RETRIES:
             return {"amount_retries": retries + 1,

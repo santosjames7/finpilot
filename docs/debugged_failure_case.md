@@ -34,9 +34,10 @@ the user.
 question's tool calls (name and arguments) and the final answer, but not
 the tool's raw output. No log or saved file holds the text `get_transactions`
 returned for baseline Q2. LangSmith traces cannot show it either, because
-the tracing client redacts amounts by design. So the claim that the tool
-returned ₱29,000 rests on the evidence below, all of it saved, not on a
-captured tool result.
+the tracing client redacts amounts by design. For the original run, the
+claim that the tool returned ₱29,000 therefore rests on the evidence below,
+all of it saved. A later reproduction (next section) captured the tool's
+raw output directly.
 
 1. **The tool call was right.** The saved run shows one call,
    `get_transactions(start_date='2026-12-01', end_date='2026-12-31')`: the
@@ -67,6 +68,27 @@ captured tool result.
 
 Points 2 to 4 together leave no source for ₱30,000 other than the model: it
 came from neither the data, the tool code nor the tool's totals.
+
+### Reproduction with raw tool output
+
+On 2026-12-30, Q2 was asked 10 times with the baseline code (commit
+`ab3e66e`, in a separate git worktree) and 10 times with the current code,
+on the same unchanged data, recording each tool's raw output
+([`q2_reproduction.md`](q2_reproduction.md)):
+
+| Version | Right | ₱30,000 invented | Tool returned Salary `"amount": "29000.00"` |
+|---|---|---|---|
+| Baseline `ab3e66e` (PROMPT_B) | 0/10 (named the ₱3,000 freelance payment 5×, the ₱2,000 expense 5×) | 0/10 | 10/10 |
+| Current `8d0780b` (PROMPT_F) | 10/10 | 0/10 | 10/10 |
+
+- **The ₱30,000 itself did not come back** in 10 baseline runs, so it
+  remains a single observation. The evidence above still stands for it.
+- **The reproduction confirms the cause directly.** The baseline tool
+  returned the salary as `29000.00` every time, as the last of 7
+  newest-first rows, and no `30000` anywhere. Yet the model never named it
+  as the largest. The ₱30,000 was one form of a fault that occurred every
+  time: the model could not reliably pick the largest amount from an
+  unsorted list. It is the same fault the first round of fixes ran into.
 
 ### Root cause
 
@@ -149,10 +171,14 @@ measured this way)
   invented figures, but the error only went away once code did the sorting
   and the model just quoted the result. Savings targets and net cash flow
   were fixed the same way.
-- **Save raw tool output in evaluation runs.** This case had to be
+- **Save raw tool output in evaluation runs.** The original case had to be
   established from the data, the code and a neighbouring question, because
   the tool's actual output was never saved, and the intermediate runs
-  overwrote one another.
+  overwrote one another. Capturing it later showed the fault was broader
+  than the one answer that had been seen.
+- **Rerun a failure before trusting one observation.** One run showed an
+  invented number. Ten runs showed the model failing this question every
+  time, in different ways.
 
 ## Case 2: LangSmith tracing rejected with 403
 

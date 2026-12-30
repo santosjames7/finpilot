@@ -13,17 +13,29 @@ The conversation lives only in this browser session (st.session_state["chat"]);
 it is not saved.
 """
 
+import openai
 import streamlit as st
 from langgraph.errors import GraphRecursionError
 
+import events
 from agent.graph import MAX_MESSAGE_CHARS, MessageTooLong, ask_agent
-from safe_markdown import plain_links
+from safe_markdown import has_links, plain_links
 from ui import goal_card_html, html
 
 AVATARS = {"user": ":material/person:", "assistant": ":material/smart_toy:"}
 LOADING = "Looking at your data..."
+# Shown instead of any error text: an error's message can hold addresses,
+# settings or data, so only its type is logged (events.assistant_error).
+UNAVAILABLE = "The assistant can't be reached right now. Your data is safe. Please try again in a minute."
+FAILED = "The assistant could not answer this question. Please try again."
+TOO_MANY_STEPS = "That took too many steps. Try asking a simpler question."
+# Shown under the chat by the interface, whatever the agent answers: the
+# referral is not left to the model.
+REFERRAL_NOTE = ("Estimates for budgeting, not professional advice. For investments, debt or taxes, ask a "
+                 "licensed adviser. For suspected fraud, contact your bank.")
 
-__all__ = ["AVATARS", "MAX_MESSAGE_CHARS", "ask", "conversation", "latest_exchange", "show_message"]
+__all__ = ["AVATARS", "MAX_MESSAGE_CHARS", "ask", "conversation", "latest_exchange", "referral_note",
+           "show_message"]
 
 
 def conversation() -> list[dict]:
@@ -61,6 +73,25 @@ def show_message(message: dict, key: str = "new") -> None:
             show_tools(message.get("tools", []), key)
 
 
+def llm_unavailable(error: BaseException) -> bool:
+    """Whether the error (or one it was raised from) means the LLM server
+    could not be reached or could not serve the request right now."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (openai.APIConnectionError, openai.RateLimitError)):
+            return True  # includes timeouts
+        if isinstance(error, openai.APIStatusError) and error.status_code >= 500:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def referral_note() -> None:
+    """The static advice and referral note under the chat."""
+    st.caption(REFERRAL_NOTE)
+
+
 def ask(client, user_id: str, question: str) -> bool:
     """Ask the agent, with a loading state, and remember the exchange.
 
@@ -76,13 +107,17 @@ def ask(client, user_id: str, question: str) -> bool:
     try:
         with st.spinner(LOADING):
             result = ask_agent(client, user_id, question, history)
-    except MessageTooLong as error:
-        st.warning(str(error))
+    except MessageTooLong as error:  # logged where the limit is checked
+        st.warning(str(error))  # our own message: the limit and the length only
     except GraphRecursionError:
-        st.error("That took too many steps. Try asking a simpler question.")
+        events.guardrail_fired("step_limit")
+        st.error(TOO_MANY_STEPS)
     except Exception as error:
-        st.error(f"The assistant could not answer: {error}")
+        events.assistant_error(error)
+        st.error(UNAVAILABLE if llm_unavailable(error) else FAILED)
     else:
+        if has_links(result["answer"]):
+            events.guardrail_fired("link_neutralized")
         chat.append({"role": "user", "content": question})
         chat.append({
             "role": "assistant",
