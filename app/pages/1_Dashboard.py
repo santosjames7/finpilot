@@ -20,7 +20,6 @@ from services.dashboard import (
     get_spending_by_category,
     get_summary,
 )
-from services.transactions import list_transactions
 from styles import ACCENT, BORDER, EXPENSE, MUTED, TEXT, card
 from ui import (
     TRANSACTIONS_FILTER,
@@ -34,6 +33,8 @@ from ui import (
     month_name,
     month_picker,
     peso,
+    pie_slices,
+    spending_pie,
 )
 
 st.set_page_config(layout="wide")
@@ -147,12 +148,11 @@ def stat(label: str, value: Decimal, note: str, main: bool = False) -> str:
             f'<div class="stat-value {color}">{peso(value)}</div><div class="stat-note">{note}</div></div>')
 
 
-def stats_section(balance: Decimal, summary: dict, comparison: dict, month: date) -> None:
+def stats_section(summary: dict, comparison: dict) -> None:
     html('<div class="stat-grid">'
          + stat("Net cash flow", summary["net"], change_html(comparison["net"], True), main=True)
          + stat("Income", summary["income"], change_html(comparison["income"], True))
          + stat("Expenses", summary["expenses"], change_html(comparison["expenses"], False))
-         + stat("Balance", balance, f"All income minus expenses to the end of {month.strftime('%b %Y')}")
          + "</div>")
 
 
@@ -207,30 +207,37 @@ def trend_section(client, user, trend: list[tuple[date, dict]], month: date) -> 
 def category_section(client, user, spending: dict, total: Decimal, month: date) -> None:
     with card("spending", height="stretch"):
         card_title("Spending by category",
-                   f"Largest first, as a share of {peso(total)} spent. Select one to see its transactions."
+                   f"{peso(total)} spent, largest first. Select a category to see its transactions."
                    if spending else "")
         if not spending:
             html(f'<div class="muted empty">No expenses recorded in {month_name(month)}.</div>')
             if st.button("Add an expense", icon=":material/add:", key="empty_spending_add"):
                 add_dialog(client, user, "expense")
             return
-        for number, (category, amount) in enumerate(
-                sorted(spending.items(), key=lambda item: item[1], reverse=True)):
-            share = float(amount * 100 / total) if total else 0.0
-            with st.container(key=f"category_row_{number}", gap=None):
-                with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
-                    clicked = st.button(category, type="tertiary", key=f"category_{number}",
-                                        help=f"See the {category} transactions of {month_name(month)}")
+        slices = pie_slices(spending)
+        # The pie first, so a phone shows it above the list.
+        pie, legend = st.columns([5, 6], gap="medium", vertical_alignment="center")
+        with pie:
+            st.plotly_chart(spending_pie(slices), width="stretch", config=CHART_CONFIG, key="spending_pie")
+        with legend, st.container(gap=None):  # rows separated by their borders only
+            for number, item in enumerate(slices):
+                label = item["label"]
+                with st.container(horizontal=True, vertical_alignment="center", gap="small",
+                                  key=f"category_row_{number}"):
+                    html(f'<span class="dot" style="background:{item["color"]}"></span>')
+                    clicked = st.button(
+                        label, type="tertiary", key=f"category_{number}",
+                        help=(f"See all expenses of {month_name(month)}" if item["category"] is None
+                              else f"See the {label} transactions of {month_name(month)}"))
                     st.space("stretch")
-                    html(f'<span class="figure">{peso(amount)} <span class="muted">{share:.0f}%</span></span>')
-                html(f'<div class="bar"><div class="bar-fill" style="width:{share:.1f}%;background:{EXPENSE}">'
-                     "</div></div>")
-            if clicked:
-                open_category(category, month)
+                    html(f'<span class="figure">{peso(item["amount"])} '
+                         f'<span class="muted share">{item["share"]:.0f}%</span></span>')
+                if clicked:
+                    open_category(item["category"], month)
 
 
-def open_category(category: str, month: date) -> None:
-    """Transactions, filtered to one category's expenses in the month."""
+def open_category(category: str | None, month: date) -> None:
+    """Transactions, on the Expenses tab for the month: one category, or all of them (None)."""
     first = month_start(month)
     st.session_state[TRANSACTIONS_FILTER] = {
         "category": category, "start": first, "end": next_month(first) - timedelta(days=1)}
@@ -317,19 +324,13 @@ try:
     recent = get_recent_transactions(client, user.id)
     comparison = compare_months(client, user.id, previous_month, month)
     trend = [(m, get_summary(client, user.id, m)) for m in months_ending(month, TREND_MONTHS)]
-    # Balance: every recorded transaction up to the end of the month.
     progress = get_setup_progress(client, user.id)
-    rows = list_transactions(client, user.id, before=next_month(month_start(month)))
-    balance = sum(
-        (to_money(r["amount"]) * (1 if r["type"] == "income" else -1) for r in rows),
-        Decimal("0.00"),
-    )
 except Exception as error:
     st.error(f"Could not load your dashboard: {error}")
     st.stop()
 
 setup_section(client, user, progress)
-stats_section(balance, summary, comparison, month)
+stats_section(summary, comparison)
 ask_section(client, user)
 trend_section(client, user, trend, month)
 

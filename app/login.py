@@ -1,29 +1,37 @@
-"""The login and registration page, the only page shown while logged out."""
+"""The landing page, the only page shown while logged out (docs/design.md).
+
+A short introduction with an image and three steps. "Log in", "Sign up" and
+"Create account" open the login and registration forms in one dialog. The
+dialog stays open (it is opened again on each run) until the user logs in or
+closes it, so its error messages and busy state are shown in it.
+"""
 
 import re
-from decimal import Decimal
 from pathlib import Path
 
 import streamlit as st
 from supabase_auth.errors import AuthError
 
 from services.auth import ensure_profile, log_out, sign_in, sign_up
-from styles import card
-from ui import budget_rows_html
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-# The login page's preview: a budget card with made-up figures.
-SAMPLE_BUDGETS = [
-    {"category": "Food and groceries", "limit": Decimal("5000.00"), "spent": Decimal("2850.00"),
-     "utilization": Decimal("57.0"), "status": "ok"},
-    {"category": "Transportation", "limit": Decimal("2000.00"), "spent": Decimal("1860.00"),
-     "utilization": Decimal("93.0"), "status": "near"},
-    {"category": "Entertainment", "limit": Decimal("1500.00"), "spent": Decimal("1650.00"),
-     "utilization": Decimal("110.0"), "status": "over"},
+ASSETS = Path(__file__).parent / "assets"
+LOGO = ASSETS / "finpilot_logo.svg"
+HERO = ASSETS / "finpilot_hero.png"
+HERO_ALT = ("Stacks of peso coins with a phone on top showing a completed check mark and a short "
+            "list, a picture of money that is tracked and in order.")
+DIALOG = "auth_dialog"  # the open tab of the account dialog: "Log in" or "Sign up"
+TABS = {"Log in": "login", "Sign up": "register"}
+STEPS = [
+    ("Add or import transactions",
+     "Record income and spending one by one, or import a CSV from your bank. Duplicates are skipped."),
+    ("Set monthly budgets",
+     "Give each spending category a monthly limit and see how each one is tracking as the month goes."),
+    ("Ask the assistant",
+     "Ask about your spending, budgets or a savings goal. It answers from your own records and "
+     "can read them, never change them."),
 ]
-SAMPLE_DAY, SAMPLE_DAYS = 18, 30
-LOGO = Path(__file__).parent / "assets" / "finpilot_logo.svg"
 
 # Supabase's messages, reworded so the user knows what to do next.
 FRIENDLY_ERRORS = [
@@ -86,6 +94,7 @@ def submit(client, key: str, email: str, password: str) -> None:
                     st.session_state["user"] = response.user
                     st.session_state["session"] = response.session
                     st.session_state["just_logged_in"] = True
+                    st.session_state.pop(DIALOG, None)  # the dialog closes with the login
                     return
     st.session_state["auth_feedback"] = (key, *feedback)
 
@@ -99,7 +108,7 @@ def auth_form(client, key: str) -> None:
         st.text_input("Password", type="password", key=f"{key}_password",
                       help="At least 6 characters." if key == "register" else None)
         st.form_submit_button(busy_label if busy else label, type="primary", width="stretch",
-                              disabled=busy, on_click=start, args=(key,),
+                              disabled=busy, on_click=start, args=(key,), key=f"{key}_submit",
                               icon=":material/progress_activity:" if busy else None)
 
     feedback = st.session_state.get("auth_feedback")
@@ -114,35 +123,57 @@ def auth_form(client, key: str) -> None:
         st.rerun()
 
 
-def preview_card() -> None:
-    with card("preview"):
+def open_dialog(tab: str) -> None:
+    st.session_state[DIALOG] = tab
+
+
+def close_dialog() -> None:
+    for key in (DIALOG, "auth_feedback", "auth_pending"):
+        st.session_state.pop(key, None)
+
+
+@st.dialog("Your FinPilot account", on_dismiss=close_dialog)
+def account_dialog(client) -> None:
+    tabs = st.tabs(list(TABS), default=st.session_state.get(DIALOG, "Log in"))
+    for tab, key in zip(tabs, TABS.values()):
+        with tab:
+            auth_form(client, key)
+
+
+def landing_page(client) -> None:
+    st.set_page_config(page_title="FinPilot", layout="wide")
+    # Top row: the name on the left, Log in (quiet) and Sign up (primary) on the right.
+    with st.container(horizontal=True, vertical_alignment="center", key="landing_top"):
+        st.image(str(LOGO), width=152)
+        st.space("stretch")
+        st.button("Log in", type="tertiary", key="top_log_in", on_click=open_dialog, args=("Log in",))
+        st.button("Sign up", type="primary", key="top_sign_up", on_click=open_dialog, args=("Sign up",))
+
+    # The text first, so a phone shows it before the image.
+    text, picture = st.columns(2, gap="large", vertical_alignment="center")
+    with text:
         st.markdown(
-            '<div class="ledger-head"><span class="card-title">Budgets this month</span>'
-            '<span class="label">Sample data</span></div>'
-            + budget_rows_html(SAMPLE_BUDGETS, SAMPLE_DAY / SAMPLE_DAYS)
-            + f'<div class="ledger-note">The mark on each bar is today: day {SAMPLE_DAY} of {SAMPLE_DAYS}.</div>',
+            '<h1 class="headline">Know where your money goes, and what to do next</h1>'
+            '<p class="lede">Track spending in pesos, set monthly budgets and ask an assistant that '
+            "uses your own numbers</p>",
             unsafe_allow_html=True,
         )
+        with st.container(horizontal=True, gap="small", key="landing_actions"):
+            st.button("Create account", type="primary", key="hero_create", on_click=open_dialog,
+                      args=("Sign up",))
+            # A link to the steps below: it scrolls, it does not reload the page.
+            st.markdown('<a class="secondary-link" href="#how-it-works">See how it works</a>',
+                        unsafe_allow_html=True)
+    with picture:
+        st.image(str(HERO), alt=HERO_ALT, width="stretch")
 
+    steps = "".join(
+        f'<li class="step"><div class="step-number">{number}</div><div class="step-title">{title}</div>'
+        f'<div class="muted">{note}</div></li>'
+        for number, (title, note) in enumerate(STEPS, start=1)
+    )
+    st.markdown(f'<section id="how-it-works" class="how"><div class="how-title" role="heading" aria-level="2">How it works</div>'
+                f'<ol class="steps">{steps}</ol></section>', unsafe_allow_html=True)
 
-def login_page(client) -> None:
-    st.set_page_config(page_title="FinPilot · Log in", layout="wide")
-    with st.container(horizontal_alignment="center"):
-        with st.container(width=960, key="login_row"):
-            st.image(str(LOGO), width=152)
-            # The form is first, so it comes first on a phone; CSS puts it on the right on wider screens.
-            form_column, intro_column = st.columns(2, gap="large")
-            with form_column, card("auth"):
-                login_tab, register_tab = st.tabs(["Log in", "Register"])
-                with login_tab:
-                    auth_form(client, "login")
-                with register_tab:
-                    auth_form(client, "register")
-            with intro_column:
-                st.markdown(
-                    '<div class="headline">Know where every peso goes.</div>'
-                    '<div class="lede">Record income and spending, set a monthly limit per category, '
-                    "and see how each month is tracking.</div>",
-                    unsafe_allow_html=True,
-                )
-                preview_card()
+    if DIALOG in st.session_state:
+        account_dialog(client)

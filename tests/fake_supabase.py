@@ -183,3 +183,13 @@ class FakeSupabase:
                 self.reply(200, rows)
 
         return Handler
+
+
+def log_in(app, email, password, form="login"):
+    """Log in (or sign up) on the landing page as a user would: open the account
+    dialog from the top row, fill in the form and submit it. Returns the app."""
+    app.button(key="top_log_in" if form == "login" else "top_sign_up").click().run()
+    app.text_input(key=f"{form}_email").input(email)
+    app.text_input(key=f"{form}_password").input(password)
+    app.button(key=f"{form}_submit").click().run()
+    return app

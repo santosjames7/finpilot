@@ -94,6 +94,100 @@ def transaction_notice(verb: str, kind: str, amount, category: str) -> str:
     return f"{verb} {peso(to_money(amount))} {'income' if kind == 'income' else 'expense'} in {category}."
 
 
+# Spending colours: each category keeps its colour every month (docs/design.md).
+# Muted, and never the status red, amber or green.
+CATEGORY_COLORS = {
+    "Entertainment": "#0f766e",
+    "Food and groceries": "#3b6ea5",
+    "Shopping": "#7a5ea8",
+    "Transportation": "#b0722e",
+    "Health": "#b5577d",
+    "Housing": "#4a5878",
+    "Utilities": "#2f7f95",
+    "Education": "#8e5c4a",
+    "Debt payments": "#5b5f97",
+    "Savings": "#50789e",
+    "Other": "#766b5e",
+}
+OTHERS = "All others"
+OTHERS_COLOR = "#9aa3ad"
+TOP_CATEGORIES = 5  # shown on their own when there are more than TOP_CATEGORIES + 1
+MIN_LABEL_SHARE = 8  # percent: smaller slices show their share on hover and in the list
+
+
+def pie_slices(spending: dict) -> list[dict]:
+    """The spending pie's slices, largest first: the top 5 and "All others" when
+    there are more than 6 categories, otherwise every category.
+
+    Each slice has label, amount, share (percent of the total, float), color and
+    category (None for "All others").
+    """
+    ranked = sorted(spending.items(), key=lambda item: (-item[1], item[0]))
+    if len(ranked) > TOP_CATEGORIES + 1:
+        rest = sum((amount for _, amount in ranked[TOP_CATEGORIES:]), Decimal("0.00"))
+        ranked = ranked[:TOP_CATEGORIES] + [(OTHERS, rest)]
+    total = sum((amount for _, amount in ranked), Decimal("0.00"))
+    return [
+        {"label": label, "amount": amount, "share": float(amount * 100 / total) if total else 0.0,
+         "category": None if label == OTHERS else label,
+         "color": OTHERS_COLOR if label == OTHERS else CATEGORY_COLORS.get(label, OTHERS_COLOR)}
+        for label, amount in ranked
+    ]
+
+
+def contrast(first: str, second: str) -> float:
+    """WCAG contrast ratio of two #rrggbb colours."""
+    def luminance(color: str) -> float:
+        channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    high, low = sorted([luminance(first), luminance(second)], reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def slice_label(color: str) -> tuple[str, str]:
+    """Where a slice's percentage goes and in what colour: inside in white or dark
+    text if either has 4.5:1 contrast, otherwise outside the slice in the text colour."""
+    from styles import TEXT
+
+    if contrast(color, "#ffffff") >= 4.5:
+        return "inside", "#ffffff"
+    if contrast(color, TEXT) >= 4.5:
+        return "inside", TEXT
+    return "outside", TEXT
+
+
+def spending_pie(slices: list[dict]):
+    """Largest first, clockwise from the top, thin white gaps; percentages on slices of 8% or more."""
+    import plotly.graph_objects as go
+
+    from styles import BORDER, TEXT
+
+    shown = [f"{s['share']:.0f}%" if s["share"] >= MIN_LABEL_SHARE else "" for s in slices]
+    places = [slice_label(s["color"]) for s in slices]
+    figure = go.Figure(go.Pie(
+        labels=[s["label"] for s in slices],
+        values=[float(s["amount"]) for s in slices],  # float for drawing only
+        sort=False, direction="clockwise", rotation=0,
+        marker={"colors": [s["color"] for s in slices], "line": {"color": "#ffffff", "width": 2}},
+        text=shown, textinfo="text",
+        textposition=[place for place, _ in places],
+        textfont={"color": [color for _, color in places], "size": 13},
+        customdata=[[peso(s["amount"]), f"{s['share']:.1f}%"] for s in slices],
+        hovertemplate="%{label}<br>%{customdata[0]} · %{customdata[1]}<extra></extra>",
+    ))
+    figure.update_layout(
+        height=240, showlegend=False,
+        margin={"t": 16, "b": 16, "l": 16, "r": 16},
+        paper_bgcolor="rgba(0,0,0,0)",
+        font={"color": TEXT, "family": "Source Sans 3, sans-serif", "size": 13},
+        hoverlabel={"bgcolor": "#ffffff", "bordercolor": BORDER, "font": {"color": TEXT}},
+    )
+    figure.update_traces(automargin=True)
+    return figure
+
+
 def totals_html(rows: list[dict], kind: str | None) -> str:
     """The count and total of the rows shown: one total for one type (kind), or
     income, expenses and net for all types (kind None)."""

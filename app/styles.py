@@ -51,10 +51,11 @@ _CSS = f"""
 .warning {{ color: {WARNING}; }}
 .bad {{ color: {BAD}; }}
 
-/* Stat figures. Net cash flow is the largest; one row on wide screens. */
+/* Stat figures: net cash flow, income, expenses. Net is the largest; one row on
+   wide screens, net above the other two on medium ones, stacked on a phone. */
 .stat-grid {{
     display: grid;
-    grid-template-columns: 1.6fr repeat(3, 1fr);
+    grid-template-columns: 1.6fr 1fr 1fr;
     gap: 16px;
     margin-bottom: 16px;
 }}
@@ -64,8 +65,8 @@ _CSS = f"""
                margin: 8px 0 4px 0; white-space: nowrap; }}
 .stat-main .stat-value {{ font-size: 2.25rem; }}
 .stat-note {{ font-size: 0.875rem; color: {MUTED}; }}
-@media (max-width: 1180px) {{
-    .stat-grid {{ grid-template-columns: repeat(3, 1fr); }}
+@media (max-width: 900px) {{
+    .stat-grid {{ grid-template-columns: repeat(2, 1fr); }}
     .stat-main {{ grid-column: 1 / -1; }}
 }}
 @media (max-width: 640px) {{
@@ -82,11 +83,22 @@ _CSS = f"""
 .goal-value.bad {{ color: {BAD}; }}
 @media (max-width: 640px) {{ .goal-grid {{ grid-template-columns: 1fr; }} }}
 
-/* Dashboard spending rows: the category is a quiet button that opens its transactions. */
-[class*="st-key-category_row_"] {{ padding: 4px 0 12px 0; border-bottom: 1px solid {TRACK}; }}
+/* Dashboard spending list beside the pie: colour dot, a quiet button that opens
+   the category's transactions, amount and share. */
+/* Pie and list side by side while the card is wide enough, otherwise the list
+   wraps below the pie (a half-width card at 1024px, and a phone). */
+.st-key-card_spending [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; row-gap: 8px; }}
+.st-key-card_spending [data-testid="stColumn"]:first-child {{ flex: 5 1 180px !important; width: auto !important; }}
+.st-key-card_spending [data-testid="stColumn"]:last-child {{ flex: 6 1 260px !important; width: auto !important; }}
+[class*="st-key-category_row_"] > div {{ min-width: 0; }}
+[class*="st-key-category_row_"] {{ padding: 2px 0; border-bottom: 1px solid {TRACK}; flex-wrap: nowrap; }}
 [class*="st-key-category_row_"]:last-child {{ border-bottom: none; }}
+[class*="st-key-category_row_"] .dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+                                        flex: none; }}
+[class*="st-key-category_row_"] button {{ min-height: 32px; padding-top: 0; padding-bottom: 0; }}
+[class*="st-key-category_row_"] button p {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 [class*="st-key-category_row_"] .figure {{ font-size: 0.9375rem; text-align: right; white-space: nowrap; }}
-[class*="st-key-category_row_"] .bar {{ margin-top: 0; }}
+[class*="st-key-category_row_"] .share {{ display: inline-block; min-width: 2.5em; }}
 
 /* Getting started: one row per step; a finished step is muted with a green tick. */
 [class*="st-key-step_"] {{ border-top: 1px solid {TRACK}; padding-top: 8px; min-height: 48px; }}
@@ -139,12 +151,32 @@ _CSS = f"""
 }}
 [class*="st-key-tools_"] [data-testid="stExpander"] summary:hover {{ color: {TEXT}; }}
 
-/* Login: form first on a phone, on the right on wider screens. */
-@media (min-width: 640px) {{
-    .st-key-login_row [data-testid="stHorizontalBlock"] {{ flex-direction: row-reverse; }}
-}}
-.headline {{ font-size: 2rem; font-weight: 600; line-height: 1.2; color: {TEXT}; margin: 0 0 12px 0; }}
-.lede {{ color: {MUTED}; font-size: 1rem; margin: 0 0 24px 0; }}
+/* Landing page (logged out): no top bar, so less space above the top row. */
+[data-testid="stMainBlockContainer"]:has(.st-key-landing_top) {{ padding-top: 64px; }}
+.st-key-landing_top {{ margin-bottom: 24px; }}
+h1.headline {{ font-size: 3rem; font-weight: 600; line-height: 1.12; color: {TEXT}; margin: 0 0 16px 0;
+               padding: 0; letter-spacing: -0.01em; }}
+.lede {{ color: {MUTED}; font-size: 1.125rem; line-height: 1.5; margin: 0 0 24px 0; max-width: 520px; }}
+@media (max-width: 640px) {{ h1.headline {{ font-size: 2.25rem; }} }}
+/* No "link to heading" icon on the landing headline (a phone always shows it). */
+h1.headline [data-testid="stHeaderActionElements"] {{ display: none; }}
+/* "See how it works": a link drawn as a secondary button. */
+a.secondary-link {{ display: inline-flex; align-items: center; height: 40px; padding: 0 12px;
+                    border: 1px solid {BORDER}; border-radius: 8px; background: #ffffff; color: {TEXT};
+                    text-decoration: none; font-size: 0.875rem; white-space: nowrap; }}
+a.secondary-link:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+.how {{ margin-top: 48px; scroll-margin-top: 72px; }}
+.how-title {{ font-size: 1.5rem; font-weight: 600; color: {TEXT}; margin: 0 0 16px 0; padding: 0; }}
+.steps {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; list-style: none;
+          margin: 0; padding: 0; }}
+/* !important: Streamlit's own list item margin and padding would win otherwise. */
+.steps > li.step {{ background: #ffffff; border: 1px solid {BORDER}; border-radius: 8px;
+                    padding: 20px !important; margin: 0 !important; }}
+.step-number {{ width: 28px; height: 28px; border-radius: 50%; background: {ACCENT}; color: #ffffff;
+                display: flex; align-items: center; justify-content: center; font-weight: 600;
+                font-size: 0.875rem; margin-bottom: 12px; }}
+.step-title {{ font-weight: 600; color: {TEXT}; margin-bottom: 4px; }}
+@media (max-width: 640px) {{ .steps {{ grid-template-columns: 1fr; }} }}
 </style>
 """
 

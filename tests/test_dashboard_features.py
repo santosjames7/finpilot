@@ -24,7 +24,7 @@ from supabase import create_client  # noqa: E402
 import agent.graph as graph  # noqa: E402
 from add_form import LAST_CATEGORY  # noqa: E402
 from chat import latest_exchange  # noqa: E402
-from fake_supabase import FakeSupabase  # noqa: E402
+from fake_supabase import FakeSupabase, log_in  # noqa: E402
 from safe_markdown import JOINER  # noqa: E402
 from services.budgets import next_month, set_budget  # noqa: E402
 from services.dashboard import get_setup_progress  # noqa: E402
@@ -106,10 +106,7 @@ class DashboardFeaturesTest(unittest.TestCase):
 
     def open(self, name):
         app = AppTest.from_file(str(APP / "Home.py"), default_timeout=30).run()
-        app.text_input(key="login_email").input(email(name))
-        app.text_input(key="login_password").input(PASSWORD)
-        next(b for b in app.button if b.label == "Log in").click()
-        app.run()
+        log_in(app, email(name), PASSWORD)
         self.assertFalse(app.exception, app.exception)
         return app
 

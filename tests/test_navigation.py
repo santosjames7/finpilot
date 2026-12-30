@@ -20,7 +20,7 @@ from supabase import create_client  # noqa: E402
 
 import agent.graph as graph  # noqa: E402
 import services.auth as auth  # noqa: E402
-from fake_supabase import FakeSupabase  # noqa: E402
+from fake_supabase import FakeSupabase, log_in  # noqa: E402
 from services.budgets import set_budget  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 from ui import month_name  # noqa: E402
@@ -33,6 +33,7 @@ PAGES = {"Dashboard": "pages/1_Dashboard.py", "Transactions": "pages/2_Transacti
 A_AMOUNT = "7,345.00"  # only user A has this amount
 TODAY = date.today()
 DASHBOARD = month_name(TODAY)  # the Dashboard's title is the month
+LANDING_BUTTONS = ["top_log_in", "top_sign_up", "hero_create"]  # the logged-out page
 
 
 def all_text(app) -> str:
@@ -71,12 +72,8 @@ class NavigationTest(unittest.TestCase):
     def open_app(self):
         return AppTest.from_file(str(APP / "Home.py"), default_timeout=30).run()
 
-    def log_in(self, app, email, password=PASSWORD, label="Log in", form="login"):
-        app.text_input(key=f"{form}_email").input(email)
-        app.text_input(key=f"{form}_password").input(password)
-        next(b for b in app.button if b.label == label).click()
-        app.run()
-        return app
+    def log_in(self, app, email, password=PASSWORD, form="login"):
+        return log_in(app, email, password, form)
 
     def log_out(self, app):
         # What choosing Log out in the account menu opens.
@@ -88,12 +85,38 @@ class NavigationTest(unittest.TestCase):
     def test_logged_out_shows_only_the_login_page(self):
         app = self.open_app()
         self.assertFalse(app.exception)
-        self.assertEqual([b.label for b in app.button], ["Log in", "Create account"])
+        # The landing page: no forms until a button opens the dialog.
+        self.assertEqual([(b.key, b.label, b.proto.type) for b in app.button],
+                         [("top_log_in", "Log in", "tertiary"), ("top_sign_up", "Sign up", "primary"),
+                          ("hero_create", "Create account", "primary")])
+        self.assertEqual(len(app.text_input), 0)
         self.assertEqual(len(app.sidebar), 0)  # no sidebar and no page menu
-        self.assertEqual([t.label for t in app.tabs], ["Log in", "Register"])
         text = all_text(app)
-        for part in ("Know where every peso goes.", "Sample data", "Budgets this month"):
+        for part in ("Know where your money goes, and what to do next",
+                     "Track spending in pesos, set monthly budgets and ask an assistant that uses your own numbers",
+                     'href="#how-it-works">See how it works</a>', 'id="how-it-works"',
+                     "Add or import transactions", "Set monthly budgets", "Ask the assistant"):
             self.assertIn(part, text)
+        # Nothing made up: no sample figures, testimonials, trials or extra links.
+        for made_up in ("Sample data", "Budgets this month", "Pricing", "About", "Contact", "trial",
+                        "testimonial"):
+            self.assertNotIn(made_up, text)
+
+    def test_hero_image_has_alt_text(self):
+        app = self.open_app()
+        logo, hero = [image.proto.imgs[0] for image in app.get("image")]
+        self.assertTrue(hero.url.endswith(".png"))
+        self.assertIn("peso coins", hero.alt)
+
+    def test_each_button_opens_the_right_form(self):
+        for key, tab in (("top_log_in", "Log in"), ("top_sign_up", "Sign up"), ("hero_create", "Sign up")):
+            app = self.open_app()
+            app.button(key=key).click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.session_state["auth_dialog"], tab, key)
+            # Both forms are in the dialog, on tabs; the chosen one is open.
+            self.assertEqual([t.label for t in app.tabs], ["Log in", "Sign up"])
+            self.assertTrue({b.key for b in app.button} >= {"login_submit", "register_submit"})
 
     def test_page_addresses_do_not_exist_while_logged_out(self):
         app = self.open_app()
@@ -113,7 +136,9 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(len(app.error), 1, email)
             self.assertIn(expected, app.error[0].value)
             self.assertNotIn("user", app.session_state)
-            self.assertEqual([b.label for b in app.button], ["Log in", "Create account"])  # not stuck busy
+            self.assertEqual(app.session_state["auth_dialog"], "Log in")  # the dialog stays open
+            self.assertEqual(app.button(key="login_submit").label, "Log in")  # not stuck busy
+            self.assertFalse(app.button(key="login_submit").disabled)
 
     def test_button_is_busy_while_logging_in(self):
         # Record how the Log in button is drawn, and when Supabase is called.
@@ -152,7 +177,7 @@ class NavigationTest(unittest.TestCase):
         self.assertNotIn("Log in", [b.label for b in app.button])  # the old logged-in Home view is gone
 
     def test_registration_goes_straight_to_the_dashboard(self):
-        app = self.log_in(self.open_app(), "nav-new@example.test", label="Create account", form="register")
+        app = self.log_in(self.open_app(), "nav-new@example.test", form="register")
         self.assertFalse(app.exception)
         self.assertEqual(app.title[0].value, DASHBOARD)
 
@@ -160,7 +185,7 @@ class NavigationTest(unittest.TestCase):
         # A top bar: the four pages, then a section named by the email holding Log out.
         source = (APP / "Home.py").read_text(encoding="utf-8")
         self.assertIn('st.navigation({"": PAGES, user.email: [LOG_OUT]}, position="top")', source)
-        self.assertIn('LOG_OUT = st.Page("log_out.py", title="Log out", icon=":material/logout:"', source)
+        self.assertIn('LOG_OUT = st.Page("log_out.py", title="Log out", url_path="logout")', source)
         self.assertNotIn("st.sidebar", source)
 
     def test_every_page_without_a_sidebar_and_log_out_from_each(self):
@@ -172,21 +197,19 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(len(app.sidebar), 0, title)
             self.log_out(app)
             self.assertNotIn("user", app.session_state, title)
-            self.assertEqual([b.label for b in app.button], ["Log in", "Create account"], title)
+            self.assertEqual([b.key for b in app.button], LANDING_BUTTONS, title)
 
-    def test_pages_have_icons_and_titles(self):
+    def test_top_bar_has_text_labels_only(self):
         import ast
         source = (APP / "Home.py").read_text(encoding="utf-8")
-        menu = next(node.value for node in ast.parse(source).body
-                    if isinstance(node, ast.Assign) and node.targets[0].id == "PAGES")
-        pages = menu.elts
-        titles = {kw.arg: ast.literal_eval(kw.value) for node in pages for kw in node.keywords
-                  if kw.arg == "title"}
-        icons = [ast.literal_eval(kw.value) for node in pages for kw in node.keywords if kw.arg == "icon"]
-        self.assertEqual(len(icons), len(pages))
-        self.assertTrue(all(icon.startswith(":material/") for icon in icons))
-        self.assertEqual(len(pages), 4)
-        self.assertTrue(titles)
+        pages = [node for node in ast.walk(ast.parse(source))
+                 if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "Page"]
+        self.assertGreaterEqual(len(pages), 6)  # four pages, Log out, the login page
+        for page in pages:
+            keywords = {kw.arg: kw.value for kw in page.keywords}
+            self.assertNotIn("icon", keywords)
+            title = ast.literal_eval(keywords["title"])
+            self.assertTrue(title.replace(" ", "").isalpha(), title)  # no emoji in a label
 
     # --- Log out ----------------------------------------------------------------
 
@@ -205,7 +228,7 @@ class NavigationTest(unittest.TestCase):
         self.assertFalse(app.exception)
         for key in ("user", "session", "chat", "page_state"):
             self.assertNotIn(key, app.session_state)
-        self.assertEqual([b.label for b in app.button], ["Log in", "Create account"])
+        self.assertEqual([b.key for b in app.button], LANDING_BUTTONS)
         self.assertEqual(len(app.sidebar), 0)
         with self.assertRaises(ValueError):
             app.switch_page(PAGES["Dashboard"])

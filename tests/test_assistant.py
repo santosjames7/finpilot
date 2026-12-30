@@ -17,7 +17,7 @@ from supabase import create_client  # noqa: E402
 
 import agent.graph as graph  # noqa: E402
 from agent.graph import MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, ask_agent, history_messages  # noqa: E402
-from fake_supabase import FakeSupabase  # noqa: E402
+from fake_supabase import FakeSupabase, log_in as log_in_as  # noqa: E402
 from safe_markdown import JOINER  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 from test_agent_loop import ScriptedModel, call, scripted  # noqa: E402
@@ -115,10 +115,7 @@ class AssistantPageTest(unittest.TestCase):
     def open_page(self, log_in=True):
         app = AppTest.from_file(str(APP / "Home.py"), default_timeout=30).run()
         if log_in:
-            app.text_input(key="login_email").input("page@example.test")
-            app.text_input(key="login_password").input(PASSWORD)
-            next(b for b in app.button if b.label == "Log in").click()
-            app.run()
+            log_in_as(app, "page@example.test", PASSWORD)
         app.switch_page("pages/4_Assistant.py").run()
         return app
 

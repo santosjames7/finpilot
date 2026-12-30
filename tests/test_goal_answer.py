@@ -27,7 +27,7 @@ from agent import graph  # noqa: E402
 from agent.goal_answer import NO_DATA, NOT_REACHED, goal_card, goal_summary  # noqa: E402
 from agent.graph import ask_agent, build_agent, is_unreadable_reply  # noqa: E402
 from agent.tools import GoalInput  # noqa: E402
-from fake_supabase import FakeSupabase  # noqa: E402
+from fake_supabase import FakeSupabase, log_in  # noqa: E402
 from services.transactions import add_transaction  # noqa: E402
 from test_agent_loop import ScriptedModel, call, scripted  # noqa: E402
 
@@ -282,10 +282,7 @@ class GoalCardPageTest(unittest.TestCase):
 
     def test_card_is_shown_and_kept_when_messages_are_drawn_again(self):
         app = AppTest.from_file(str(APP / "Home.py"), default_timeout=30).run()
-        app.text_input(key="login_email").input("card@example.test")
-        app.text_input(key="login_password").input("test-pass-123")
-        next(b for b in app.button if b.label == "Log in").click()
-        app.run()
+        log_in(app, "card@example.test", "test-pass-123")
         app.switch_page("pages/4_Assistant.py").run()
         args = {"goal_type": "purchase", "price": "1.2M", "target_years": 3}
         self.models[:] = [scripted(AIMessage("", tool_calls=[call("plan_goal", args, "g1")]),

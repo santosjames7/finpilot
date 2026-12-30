@@ -64,7 +64,7 @@ The visual direction and rules for FinPilot. The theme is in
 ### Icons
 
 - Material icons only (`:material/name:`), one size. No emoji.
-- No icons in card titles; icons belong to navigation and buttons.
+- No icons in card titles or in the top bar; icons belong to buttons.
 
 ### Words
 
@@ -81,19 +81,35 @@ The visual direction and rules for FinPilot. The theme is in
 
 - Logged in: Streamlit's top navigation (`st.navigation(position="top")`). The
   logo (FinPilot) on the left, then Dashboard, Transactions, Budgets and
-  Assistant with icons; the current page is highlighted. At the right end, an
+  Assistant as text labels only (no icons or emoji); the current page is highlighted. At the right end, an
   account menu labelled with the user's email, holding "Log out".
 - On a phone the bar folds into Streamlit's compact menu (the button at the top
   left): the four pages, then the email and "Log out" right under them.
 - Log out (`app/log_out.py`) ends the Supabase session, clears all session data
-  (the chat included) and returns to the login page.
-- Logged out: no navigation at all, only the login page.
+  (the chat included) and returns to the landing page.
+- Logged out: no navigation at all, only the landing page.
 
-## Login page
+## Landing page (logged out)
 
-- Two columns. Left: a short headline and a preview of a budget card, labelled
-  as sample data. Right: the log in / register form.
-- On a phone the form comes first.
+- Top row: the logo (FinPilot) on the left; on the right "Log in" as a quiet
+  text button and "Sign up" as the primary button.
+- Two columns, vertically centred against each other. Left: the headline "Know
+  where your money goes, and what to do next" (48px, 36px on a phone), the line
+  "Track spending in pesos, set monthly budgets and ask an assistant that uses
+  your own numbers", then "Create account" (primary) and "See how it works"
+  (secondary). Right: `app/assets/finpilot_hero.png` at half the width, with alt
+  text, and no box or border (the image is transparent).
+- "Log in", "Sign up" and "Create account" open one dialog, "Your FinPilot
+  account", with Log in and Sign up tabs; the button chosen decides the open
+  tab. The forms keep their checks, messages and busy button. A failed attempt
+  keeps the dialog open with the message in it; a successful login closes it
+  and goes straight to the Dashboard. Closing the dialog clears its message.
+- "See how it works" is a link to "How it works" lower on the page: three
+  numbered steps, add or import transactions, set monthly budgets, ask the
+  assistant.
+- Nothing made up: no customer logos, testimonials, trial offers or
+  Pricing/About/Contact links, and no sample figures.
+- On a phone the text and buttons come first, then the image, then the steps.
 
 ## Dashboard
 
@@ -103,9 +119,10 @@ The visual direction and rules for FinPilot. The theme is in
    budget, record an expense. Each step ticks off (a green tick, the text
    muted, "Done") from the records themselves, not from clicks, and the card
    goes away once all three are done.
-3. Stat figures without icons or mini charts. Net cash flow is the most
-   prominent; income, expenses and balance follow. Each change is "vs last
-   month".
+3. Three stat figures without icons or mini charts: net cash flow, income and
+   expenses for the month. Net cash flow is the most prominent (larger figure,
+   a wider column); the three fill the row with no gap. Each change is "vs last
+   month". On a medium screen net takes the full row above the other two.
 4. "Ask FinPilot": a question box, three example questions (a click asks
    it), the latest question and answer with its goal card, and "Open full
    chat". It shares the conversation with the Assistant page through
@@ -113,13 +130,46 @@ The visual direction and rules for FinPilot. The theme is in
    a fragment: asking redraws only this card. While it loads, the question and
    Streamlit's spinner take the previous answer's place.
 5. The cash-flow chart: the largest item on the page.
-6. Spending by category as a ranked list with thin bars. Each category name is
-   a quiet button that opens Transactions filtered to that category's
-   expenses in the selected month.
+6. Spending by category: a Plotly pie and, beside it, a compact list (see
+   Spending colours). Slices run largest first, clockwise from the top, with
+   thin white gaps. Slices of 8% or more show their percentage; hover shows
+   the category, amount and percentage. Each list row has a colour dot, the
+   category (a quiet button), the amount and the percentage; a category opens
+   Transactions on the Expenses tab filtered to it and the selected month. With
+   more than six categories, the top five are shown and the rest combine into
+   "All others", which opens the Expenses tab for the month with no category.
+   A month with one category is a full circle; a month with no expenses has
+   the empty state. When the card is too narrow for both side by side (a
+   half-width card at 1024px, or a phone) the list wraps below the pie; long
+   names shorten with an ellipsis, so nothing is cut off.
+   The pie is 240px high, well under the cash-flow chart's 440px.
 7. Budgets, with the "today" tick in the current month.
 8. Recent transactions.
 
 Each section has an empty state with one action.
+
+### Spending colours
+
+Each category keeps its colour every month (`ui.CATEGORY_COLORS`). All are
+muted and none is a status colour.
+
+| Category | Colour |
+|---|---|
+| Entertainment | `#0f766e` |
+| Food and groceries | `#3b6ea5` |
+| Shopping | `#7a5ea8` |
+| Transportation | `#b0722e` |
+| Health | `#b5577d` |
+| Housing | `#4a5878` |
+| Utilities | `#2f7f95` |
+| Education | `#8e5c4a` |
+| Debt payments | `#5b5f97` |
+| Savings | `#50789e` |
+| Other | `#766b5e` |
+| All others | `#9aa3ad` (grey) |
+
+A percentage inside a slice is white or dark text, whichever reaches 4.5:1 on
+that colour; where neither does (Transportation), it sits outside the slice.
 
 The title, month picker and button share one row that wraps on narrow
 screens; the picker and button stay together. On a phone the stat figures stack
@@ -167,7 +217,7 @@ and the recent transactions drop the category column.
   beside it. Delete asks first.
 - Status in words as well as colour: "Within the limit, ₱x left", "Close to
   the limit, ₱x left", "Over the limit by ₱x" (`ui.budget_rows_html`, shared
-  with the Dashboard and the login preview).
+  with the Dashboard).
 
 ## Assistant
 
@@ -194,13 +244,15 @@ and the recent transactions drop the category column.
   `Home.py` sets none, because a layout set there as well is not applied
   reliably on reruns.
 - The logo (`app/assets/finpilot_logo.svg`) is the top bar's `st.logo` when
-  logged in, and a plain image on the login page, which has no navigation.
+  logged in, and a plain image on the landing page, which has no navigation.
+- The landing page (`app/login.py`) opens its dialog again on each run while
+  `auth_dialog` is in the session, so messages and the busy button show in it.
 - The account menu is a navigation section named by the email; its one page,
   Log out, is `app/log_out.py`. `app/styles.py` moves it to the right end of
   the bar and sets the maximum content width (on `[data-layout="wide"]`).
 - The conversation and its display are in `app/chat.py`, shared by the
   Dashboard and the Assistant page.
 - Shared pieces live in `app/ui.py` (`header_row`, `month_picker`, `card_title`,
-  `transaction_fields`, `budget_rows_html`) and `app/styles.py` (`card`).
+  `transaction_fields`, `budget_rows_html`, `pie_slices`, `spending_pie`) and `app/styles.py` (`card`).
 - Verified in the browser at 1440px, 1024px and 375px, with data and with an
   empty account, for every page. Source Sans draws the peso sign itself (no fallback font).

@@ -12,7 +12,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from db.supabase_client import ENV_FILE, get_supabase_client
-from login import login_page
+from login import landing_page
 from services.auth import current_user
 from styles import apply_styles
 
@@ -22,15 +22,15 @@ st.set_page_config(page_title="FinPilot", page_icon=":material/flight_takeoff:")
 apply_styles()
 
 LOGO = Path(__file__).parent / "assets" / "finpilot_logo.svg"
+# Text labels only: no icons in the top bar.
 PAGES = [
-    st.Page("pages/1_Dashboard.py", title="Dashboard", icon=":material/dashboard:", url_path="dashboard", default=True),
-    st.Page("pages/2_Transactions.py", title="Transactions", icon=":material/receipt_long:",
-            url_path="transactions"),
-    st.Page("pages/3_Budgets.py", title="Budgets", icon=":material/savings:", url_path="budgets"),
-    st.Page("pages/4_Assistant.py", title="Assistant", icon=":material/smart_toy:", url_path="assistant"),
+    st.Page("pages/1_Dashboard.py", title="Dashboard", url_path="dashboard", default=True),
+    st.Page("pages/2_Transactions.py", title="Transactions", url_path="transactions"),
+    st.Page("pages/3_Budgets.py", title="Budgets", url_path="budgets"),
+    st.Page("pages/4_Assistant.py", title="Assistant", url_path="assistant"),
 ]
 
-LOG_OUT = st.Page("log_out.py", title="Log out", icon=":material/logout:", url_path="logout")
+LOG_OUT = st.Page("log_out.py", title="Log out", url_path="logout")
 
 try:
     client = get_supabase_client()
@@ -46,13 +46,13 @@ if had_login and not user:
 
 if not user:
     def login() -> None:
-        login_page(client)
+        landing_page(client)
 
     # The pages' addresses open the login page too (hidden, so no menu), instead
     # of Streamlit's "Page not found" message. No page code runs while logged out.
     aliases = [st.Page(login, title="Log in", url_path=path, visibility="hidden")
                for path in ("dashboard", "transactions", "budgets", "assistant", "logout")]
-    st.navigation([st.Page(login, title="Log in", icon=":material/login:", default=True), *aliases],
+    st.navigation([st.Page(login, title="Log in", default=True), *aliases],
                   position="hidden").run()
     st.stop()
 
