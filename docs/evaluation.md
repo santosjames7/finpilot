@@ -92,6 +92,45 @@ database. The question sets are reported separately.
 | Same 24 questions, scope rule added | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_e.md](agent_evaluation_e.md) |
 | Same 24 questions, goal planning added | PROMPT_F | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_f.md](agent_evaluation_f.md) |
 | Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](goal_evaluation_results.md) |
+| **Final agent, same 24 questions, traced** | PROMPT_F | 22/24 (92%) | 22 / 2 / 0 | [agent_evaluation_final.md](agent_evaluation_final.md) |
+| **Final agent, 6 failure scenarios** | PROMPT_F | 4/6 graceful (67%) | 4 / 2 / 0 | [failure_scenarios.md](failure_scenarios.md) |
+
+### Final evaluation
+
+The finished agent (PROMPT_F, unchanged since Dec 23) was evaluated once more
+on 2026-12-30, with LangSmith tracing on through the redacting client. The
+run's 24 traces and the 6 failure-scenario traces reached LangSmith; read
+back, none contains an amount, a transaction description or the injected
+text, and only the deliberate LLM-down scenario ended in an error.
+[`evaluation_metrics.md`](evaluation_metrics.md) has every metric for every
+run with saved answers, how each is measured, and what it means:
+
+| Metric | Baseline (PROMPT_B) | Final (PROMPT_F) |
+|---|---|---|
+| Tool-selection accuracy (Tools PASS) | 22/24 (92%) | 24/24 (100%) |
+| Task completion rate (Usefulness PASS) | 20/24 (83%) | 22/24 (92%) |
+| Numerical correctness: answers fully right | 21/24 (88%) | 24/24 (100%) |
+| Numerical correctness: amounts the data supports | 121/123 (98%) | 115/115 (100%) |
+| Average response time (median) | 5.2 s (4.3 s) | 5.1 s (4.5 s) |
+| Graceful failure rate (6 scenarios) | not run | 4/6 (67%), 2 PARTIAL, 0 FAIL |
+
+- **No FAIL in the final run.** The two PARTIALs are Q23 (general advice
+  with no targets, as in every run since PROMPT_D) and Q20, which limited
+  "What did I spend on Housing?" to December where the Dec 23 run searched
+  all dates. Same agent, same data: the difference between 23/24 and 22/24
+  is run-to-run variation.
+- **Failure scenarios** ([`failure_scenarios.md`](failure_scenarios.md),
+  run through `chat.ask()` as on the Assistant page, with stand-ins for a
+  failing tool, an unreachable database and an unreachable LLM): nothing
+  crashed and no figure was invented in any of the six. The database-down,
+  no-suitable-tool, missing-information and vague-date scenarios passed.
+  The two PARTIALs: after the tool error the agent recovered with another
+  tool and every figure was right, but the number check flagged a correct
+  ₱1,100 sum; and with the LLM down the page shows "The assistant could not
+  answer: Connection error.", the exception's own text with no next step.
+- The baseline's graceful failure rate cannot be given: these scenarios did
+  not exist then, and rerunning the old code was out of scope. Its four
+  edge-case questions inside the 24 all passed.
 
 **PROMPT_F is the current default.** It is PROMPT_E plus goal planning (see
 [Goal planning](#goal-planning) below); PROMPT_E itself is unchanged. On the
@@ -176,7 +215,8 @@ PROMPT_F over five runs, so these results flatter it.
   earlier checked turns. Two correct figures got a "please verify" note:
   held-out Q6 (₱4,400, a sum of remaining budgets) and Q7 (₱170 a day). In
   Q7, the retry also made the model contradict itself. Q12 failed the same
-  way in the first round of fixes. The check also cannot tell whether a real
+  way in the first round of fixes, and the tool-error failure scenario got
+  the same note on a correct ₱1,100 category total. The check also cannot tell whether a real
   amount belongs to the right period or transaction.
 - **Percentages are not checked.** The number check covers peso amounts only.
   Held-out Q5 worked out 17.81% itself, against PROMPT_D's no-arithmetic
@@ -204,6 +244,12 @@ PROMPT_F over five runs, so these results flatter it.
   income or one-off expenses move the result a lot.
 - **Goal planning has no new held-out questions.** The 10 goal questions were
   used for tuning, and the 24 questions contain no goal questions.
+- **An unreachable LLM shows the raw exception text.** `chat.ask()` shows
+  "The assistant could not answer: " followed by the error's own message
+  ("Connection error." in the failure scenario), with no next step.
+- **A database outage is slow to report.** With Supabase unreachable the
+  agent answered correctly that it could not get the data, but only after
+  36 s of connection attempts.
 - **The LLM server sometimes sends an unreadable reply** (two JSON objects in
   one response). The agent now tries once more; it stopped two security test
   runs and one goal question before that retry was added.
