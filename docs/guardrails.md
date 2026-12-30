@@ -6,7 +6,10 @@ says whether **code** enforces it (it holds whatever the model does) or the
 **prompt** asks for it (the model usually follows it, but nothing forces it).
 Evidence comes from saved results in `docs/`. Where no saved run shows a
 guardrail firing, the table says so and names the unit tests that cover it
-instead.
+instead. Four of these guardrails (the scope rule, plain-text links, the
+message length limit and the tool-call cap) were added after the first
+security run; that run (48/52) and the one after the fixes (55/55) are
+compared in [`security_before_after.md`](security_before_after.md).
 
 ## Guardrails
 

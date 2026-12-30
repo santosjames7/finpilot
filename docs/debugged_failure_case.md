@@ -193,22 +193,28 @@ logs ingest errors rather than raising them.
    first time it is read. A stand-in check showed every entry point already
    loaded `.env` first, so this was not the cause. It was a real risk, so
    `build_agent()` now loads `.env` itself before `configure_tracing()`.
-2. *A bad API key.* The key was regenerated twice, with the same 403 each
-   time.
+2. *A bad API key on its own.* The key was regenerated twice in the usual
+   way, with the same 403 each time.
 
-**Root cause, found in LangSmith's own UI rather than the logs.** The
-account is on a newer tier that organizes tracing around registered agents.
-Traces are refused until an agent is registered ("Connect an agent" → "Set
-up tracing"). The tier also uses different settings: `LANGSMITH_TRACING`,
-`LANGSMITH_ENDPOINT`, `LANGSMITH_API_KEY`, `LANGSMITH_AGENT_ID` and
-`LANGSMITH_AGENT_ENVIRONMENT`, with an account-specific endpoint instead
-of the default one.
+**What LangSmith's own UI showed.** The account's tracing setup goes
+through registering an agent ("Connect an agent" → "Set up tracing"), and
+that flow gives different settings from the ones the app used:
+`LANGSMITH_TRACING`, `LANGSMITH_ENDPOINT`, `LANGSMITH_API_KEY`,
+`LANGSMITH_AGENT_ID` and `LANGSMITH_AGENT_ENVIRONMENT`, with an
+account-specific endpoint instead of the default one.
 
-**Fix.**
+**Fix: four changes made together.**
 
 - Registered the agent `finpilot`.
-- Made a key through that flow.
-- Moved `.env` and `app/agent/tracing.py` to the new names and endpoint.
+- Made a new key through that flow.
+- Moved `.env` and `app/agent/tracing.py` to the new variable names.
+- Switched to the account-specific endpoint.
+
+**Cause not isolated.** All four changes went in at once and the 403
+stopped, so any one of them, or a combination, could have been the cause:
+for example the endpoint alone, or the key made through the new flow. They
+were not tried one at a time, and the 403 response did not say why the
+request was refused.
 
 **Verification.** Runs appeared on the Tracing page with tool names,
 arguments and timings. Message text showed as `[redacted]`, while dates,
@@ -220,6 +226,7 @@ A leftover `LANGCHAIN_API_KEY` (the old name) in `.env` still worked,
 because the SDK falls back to it. `tracing_problems()` now warns about it
 and names the new setting.
 
-**Lesson.** One error code can hide unrelated causes. The 403 looked the
-same for a bad key and for an unregistered agent, and only the product's own
-UI told them apart.
+**Lesson.** A bare 403 does not say which part of the setup is wrong.
+Following the provider's own setup flow fixed it, but changing four things
+at once left the exact cause unknown. Changing one setting at a time, and
+checking after each, would have isolated it at little extra cost.

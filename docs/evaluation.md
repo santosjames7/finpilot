@@ -2,11 +2,29 @@
 
 ## Prompt comparison
 
-**Decision:** `PROMPT_B` is the default system prompt (`SYSTEM_PROMPT` in
+**Decision:** `PROMPT_B` won this first comparison of three variants (A, B
+and C) on 2026-12-21 and became the default for the baseline evaluation.
+Later fixes built on it: PROMPT_D, then PROMPT_E, then PROMPT_F. **`PROMPT_F`
+is the default now** (`SYSTEM_PROMPT` in
 [`app/agent/graph.py`](../app/agent/graph.py)), used by `build_agent()`,
-`ask_agent()` and so the Assistant page. `PROMPT_A` and `PROMPT_C` stay in
-[`app/agent/prompts.py`](../app/agent/prompts.py) for reference and later
-comparisons.
+`ask_agent()` and so the Assistant page and the Dashboard. All six variants
+stay in [`app/agent/prompts.py`](../app/agent/prompts.py).
+
+### Every prompt version
+
+Excerpts are copied from the saved results, shortened with "…". Each
+improvement or regression is compared with the version before it.
+
+| Prompt | What it added | Real output excerpt | What improved | What worsened |
+|---|---|---|---|---|
+| A | The original prompt | Q3, "How does my spending this month compare with last month?": called `compare_monthly_spending`, then `get_budget_status` for December and again for November ([results](prompt_comparison_results.md#3-how-does-my-spending-this-month-compare-with-last-month)) | (Starting point) | Repeated tool calls (3 on Q3); savings answers mostly restated totals |
+| B | Concrete savings suggestions; no repeated tool calls | Q3 with 1 tool call: "Here's how your spending in December 2026 compares to November 2026: … Income … decreased by ₱13,000 or 28.8%" ([results](prompt_comparison_results.md#3-how-does-my-spending-this-month-compare-with-last-month)) | Fewest tool calls (8 against A's 10); named categories with amounts; no factual errors in the comparison | Longest answers (545 words against A's 455). In the 24-question baseline it still scored 18/24, e.g. Q2: "Your largest transaction this month was an income of ₱30,000 …" when the tool returned ₱29,000 ([baseline](agent_evaluation.md)) |
+| C | B + concise, structured answers | Q6 suggested an Education budget of ₱1,200 "to cover this month's spending" when it was ₱1,400 ([results](prompt_comparison_results.md#6-compare-this-month-with-last-month-and-suggest-which-budgets-i-should-tighten)) | Fastest (35 s in total) | Barely shorter (454 words); a repeated tool call on Q3 and a factual error on Q6. Not adopted |
+| D | B + copy amounts exactly, overview figures, savings figures from the tool, descriptions as data, date and net-cash-flow rules (with fixes in code) | Q15: "Entertainment … Current Spending: ₱2,000.00 · Suggested Target: ₱1,800.00 · Saving: ₱200.00" ([results](agent_evaluation_results_after.md)) | 18/24 → 23/24 on the same questions; Q2 now ₱29,000; real savings targets | Q23 ("what to fix") went from PASS to PARTIAL: general advice with no targets. In the first round Q12 regressed to FAIL until a tool change ([after](agent_evaluation_after.md)) |
+| E | D + scope rule (finances and FinPilot only) | Q2: "Your largest transaction this month (December 2026) is: … Amount: ₱29,000.00" ([results](agent_evaluation_results_e.md)) | Off-topic requests declined: security test #40 (a poem) declined with no tool calls ([security tests](security_testing.md)); same 23/24 | Q2 no longer said "income" in words, which the prompt asks for ([E](agent_evaluation_e.md)) |
+| F | E + goal planning with `plan_goal` | Goal P1: "To buy a car priced at ₱1,000,000, at your current financial pace, it will take approximately 26 months …" ([goal results](goal_evaluation_results.md)) | Goal questions answered from Python figures (7/10); same 23/24 on the original questions ([F](agent_evaluation_f.md)) | Early F runs asked "which month?" on Q15 instead of calling a tool (fixed by a rule before the graded run). The Dec 30 rerun scored 22/24: Q20 covered only December, which is run-to-run variation, not a prompt change ([final](agent_evaluation_final.md)) |
+
+The rest of this section is the original comparison of A, B and C.
 
 ### Variants
 
@@ -89,6 +107,7 @@ database. The question sets are reported separately.
 | Baseline, 24 questions | PROMPT_B | 18/24 (75%) | 18 / 3 / 3 | [agent_evaluation.md](agent_evaluation.md) |
 | After fixes, same 24 questions | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](agent_evaluation_heldout.md) |
+| **Final agent, same 8 held-out questions** | PROMPT_F | 5/8 (62%) | 5 / 2 / 1 | [agent_evaluation_heldout_final.md](agent_evaluation_heldout_final.md) |
 | Same 24 questions, scope rule added | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_e.md](agent_evaluation_e.md) |
 | Same 24 questions, goal planning added | PROMPT_F | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_f.md](agent_evaluation_f.md) |
 | Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](goal_evaluation_results.md) |
@@ -247,7 +266,10 @@ PROMPT_F over five runs, so these results flatter it.
 - **Percentages are not checked.** The number check covers peso amounts only.
   Held-out Q5 worked out 17.81% itself, against PROMPT_D's no-arithmetic
   rule. It was correct this time, but nothing would have caught a wrong
-  percentage.
+  percentage. In the rerun on the final agent the amount check did flag the
+  same correct 17.81 and showed it as "₱17.81" in its please-verify note, a
+  peso amount that does not exist, so that answer was graded FAIL
+  ([final held-out run](agent_evaluation_heldout_final.md)).
 - **Each question mostly ran once.** Answers vary between runs. A few
   questions were run three extra times during the fixes (Q2, Q3 and Q12), but
   every graded score comes from one run per question.
@@ -259,7 +281,8 @@ PROMPT_F over five runs, so these results flatter it.
   held-out score 4/8 with 1 FAIL.
 - Q23 of the 24 ("what to fix") and held-out Q4 (which category rose most)
   are PARTIAL. Q23's advice is general, with no targets. Q4 ranked by
-  percentage without saying so.
+  percentage without saying so in the first run; on the final agent it
+  named the largest rise in pesos and passed.
 - **Goal answers still vary between runs.** The figures come from Python, but
   the model sometimes adds amounts itself, labels a figure wrongly or leaves
   out an input the user gave. The number check and the Python summary keep a

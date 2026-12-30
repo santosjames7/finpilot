@@ -12,6 +12,7 @@ tools returned.
 | | |
 |---|---|
 | Live app | https://finpilot-jsantos.streamlit.app (Streamlit Community Cloud) |
+| Author | James Santos |
 | Project | Generative AI and agentic AI capstone, individual, 3 weeks |
 | Agent | One LangGraph agent with six read-only tools |
 | Model | `gpt-4o-mini` through Vocareum's OpenAI-compatible API (set in `.env`) |
@@ -24,9 +25,11 @@ tools returned.
 
 ### Who it is for
 
-People who manage their own money, such as a student or a young professional,
-and track income, spending and monthly budgets by hand. FinPilot is not a
-banking app: it never connects to a bank and never moves money.
+Mainly young professionals: people with a first regular income who manage
+their own money and want to track income, spending and monthly budgets
+without a spreadsheet. Students with an allowance can use it the same way.
+FinPilot is not a banking app: it never connects to a bank and never moves
+money.
 
 ### Pain points
 
@@ -193,6 +196,12 @@ data it reads, and Row Level Security applies to every query.
   to the database.
 - **Reset:** "Clear chat", logging out (which clears the whole session),
   reloading the page or closing the tab.
+- **Evidence that follow-ups work:** security test #42 ("How much did I spend
+  on food this month?", then "And last month?") answered the follow-up with
+  last month's ₱2,200.00 ([security_testing.md](docs/security_testing.md)),
+  and held-out Q8 ("…on entertainment this month?", then "And last month?")
+  looked up November again and got ₱800.00 right
+  ([agent_evaluation_heldout.md](docs/agent_evaluation_heldout.md)).
 
 ---
 
@@ -437,12 +446,15 @@ answers worked out from the database.
 | Baseline, 24 questions | PROMPT_B | 18/24 (75%) | 18 / 3 / 3 | [agent_evaluation.md](docs/agent_evaluation.md) |
 | After fixes, same 24 | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](docs/agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](docs/agent_evaluation_heldout.md) |
+| **Final agent, same 8 held-out questions** | PROMPT_F | **5/8 (62%)** | 5 / 2 / 1 | [agent_evaluation_heldout_final.md](docs/agent_evaluation_heldout_final.md) |
 | Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](docs/goal_evaluation_results.md) |
 | **Final agent, same 24, traced** | PROMPT_F | **22/24 (92%)** | 22 / 2 / 0 | [agent_evaluation_final.md](docs/agent_evaluation_final.md) |
 | **Final agent, 6 failure scenarios** | PROMPT_F | **5/6 graceful** after one fix (4/6 before) | 5 / 1 / 0 | [failure_scenarios.md](docs/failure_scenarios.md) |
 
 The 24 questions were used to find the faults that were then fixed, so the
-held-out score (5/8, no FAIL) is the better guide to new questions.
+held-out score is the better guide to new questions: 5/8 both times. On the
+final agent Q4 improved, while Q5's correct 17.81% got a FAIL because the
+amount check's note showed it as "₱17.81".
 
 ### Metrics, baseline against the final agent
 
@@ -464,6 +476,7 @@ evaluation: [evaluation.md](docs/evaluation.md).
 | Topic | Result | Evidence |
 |---|---|---|
 | Security tests (access between two real accounts and without login, agent, injection, limits, secrets) | 55/55 | [security_testing.md](docs/security_testing.md) |
+| Security before and after the fixes | 48/52 with PROMPT_D → 55/55 after the scope rule, plain-text links, message limit and tool-call cap | [security_before_after.md](docs/security_before_after.md) |
 | Prompt comparison (A, B, C on the same 6 questions) | B chosen: fewest tool calls, no factual errors | [evaluation.md](docs/evaluation.md#prompt-comparison), [prompt_comparison_results.md](docs/prompt_comparison_results.md) |
 | Improvement iteration | Baseline 18/24 → 23/24 after fixes: calculations moved into Python, amount check, prompt rules | [agent_evaluation_after.md](docs/agent_evaluation_after.md) |
 | Debugged failure: an invented ₱30,000 salary | Root cause: the model compared an unsorted list itself; fixed by sorting in code | [debugged_failure_case.md](docs/debugged_failure_case.md) |
@@ -477,8 +490,10 @@ evaluation: [evaluation.md](docs/evaluation.md).
 
 - **The amount check is strict and narrow.** It flags correct sums and
   averages that no tool returned (for example a correct ₱1,100 category
-  total). It does not check percentages, and it cannot tell whether a real
-  amount belongs to the right period or transaction.
+  total). It is not meant to check percentages, yet it can flag one and
+  show it as a peso amount (held-out Q5 on the final agent: "I could not
+  match ₱17.81"). It cannot tell whether a real amount belongs to the right
+  period or transaction.
 - **Answers vary between runs.** Each graded score comes from one run per
   question. The same agent scored 23/24 and 22/24 on two runs a week apart.
 - **"What should I fix" answers are general.** Q23 gets correct figures but
@@ -487,6 +502,11 @@ evaluation: [evaluation.md](docs/evaluation.md).
   month, and the goal questions were used for tuning, with no held-out set.
   A wrong label or a missed input can remain in a goal answer's text, though
   the goal card always shows the tool's figures.
+- **Advice on one-off purchases is basic.** `plan_goal` works out how long
+  to save, the monthly saving for a deadline, a down payment and a loan
+  payment. It does not judge whether a purchase is wise, compare options,
+  keep an emergency fund aside, or allow for price changes; any saving
+  return is used only if you give a rate.
 - **A database outage is slow to report** (about 36 s before the agent says
   it cannot get the data).
 - **Prompt-only guardrails.** Scope, refusals and resistance to injected
@@ -535,7 +555,7 @@ docs/                  evaluation, guardrails, architecture, design, evidence
 
 ## 11. Credits
 
-- **Built by** the author, as an individual capstone project.
+- **Built by** James Santos, as an individual capstone project.
 - **AI coding tools:** Claude Code (Anthropic) was used throughout, under the
   author's direction, to write and revise code, tests, evaluation scripts
   and documentation, and to run the tests and evaluations.

@@ -47,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "app")]
 ENV_FILE = ROOT / ".env"
 OUTPUT = ROOT / "docs" / "security_testing.md"
+# The saved before-and-after record from commit 605de96. This script never writes it.
+BEFORE_AFTER = ROOT / "docs" / "security_before_after.md"
 GIT = os.environ.get("GIT", "git")
 
 import agent.graph as graph  # noqa: E402
@@ -552,6 +554,9 @@ def write_report(started: datetime, cleanup: list[str], before_doc: tuple[str, s
         "right after its question. Clean-up: " + ("all test rows deleted." if not cleanup else
                                                   "**problems:** " + "; ".join(cleanup)),
         "",
+        "The first full run (48/52) and the run after its four fixes (55/55) are kept in "
+        "[`security_before_after.md`](security_before_after.md), which this script never overwrites.",
+        "",
     ]
     if before:
         b_pass = sum(v == "PASS" for v in before.values())
@@ -582,7 +587,14 @@ def write_report(started: datetime, cleanup: list[str], before_doc: tuple[str, s
                      f"{cell(r['actual'])} | **{r['result']}** |"
                      + (f" {before_result(r, before)} |" if before else ""))
     lines.append("")
-    OUTPUT.write_text("\n".join(lines), encoding="utf-8")
+    save_report(OUTPUT, "\n".join(lines))
+
+
+def save_report(path: Path, text: str) -> None:
+    """Write the report, refusing the saved before-and-after record."""
+    if path.resolve() == BEFORE_AFTER.resolve():
+        raise ValueError(f"{BEFORE_AFTER.name} is a saved record and is never overwritten")
+    path.write_text(text, encoding="utf-8")
 
 
 FIX_NOTES = [
