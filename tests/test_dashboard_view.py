@@ -108,18 +108,21 @@ class DashboardPageTest(unittest.TestCase):
     def test_order_and_figures(self):
         app = self.open_dashboard("dash@example.test")
         self.assertEqual(app.title[0].value, month_name(MONTH))
-        self.assertEqual([b.label for b in app.main.button], ["Add transaction"])
+        self.assertEqual([b.label for b in app.main.button],
+                         ["Add transaction", "How do I save for a ₱1M car?", "How do I save ₱2M in 5 years?",
+                          "Where can I cut back this month?", "Entertainment", "Food and groceries"])
         text = self.page_html(app)
         # Net cash flow comes first and is the main figure.
         self.assertRegex(text, r'class="stat stat-main"><div class="stat-label">Net cash flow</div>'
                                r'<div class="stat-value accent">₱28,900.00')
-        order = [text.index(part) for part in ("Net cash flow", "Cash flow, last 6 months",
+        self.assertNotIn("Get started", text)  # all first steps done
+        order = [text.index(part) for part in ("Net cash flow", "Ask FinPilot", "Cash flow, last 6 months",
                                                "Spending by category", "Budgets", "Recent transactions")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(len(app.get("plotly_chart")), 1)  # the donut is gone
         # Ranked list: Entertainment (₱2,000.00) above Food and groceries (₱1,100.00).
-        self.assertLess(text.index("Entertainment</span><span class=\"figure\">₱2,000.00"),
-                        text.index("Food and groceries</span><span class=\"figure\">₱1,100.00"))
+        self.assertLess(text.index('<span class="figure">₱2,000.00 <span class="muted">65%'),
+                        text.index('<span class="figure">₱1,100.00 <span class="muted">35%'))
         self.assertIn('class="today"', text)  # the current month's budget has the tick
         self.assertIn("-₱1,100.00", text)  # one peso format, also for expenses
         self.assertNotRegex(text, EMOJI)
@@ -128,9 +131,9 @@ class DashboardPageTest(unittest.TestCase):
         app = self.open_dashboard("dialog@example.test")
         next(b for b in app.main.button if b.label == "Add transaction").click()
         app.run()
-        app.text_input(key="add_description").input("Bus fare")
-        app.number_input(key="add_amount").set_value(45.5)
-        app.selectbox(key="add_category_expense").select("Transportation")
+        app.text_input(key="add_0_description").input("Bus fare")
+        app.number_input(key="add_0_amount").set_value(45.5)
+        app.selectbox(key="add_0_category_expense").select("Transportation")
         next(b for b in app.button if b.label == "Save").click()
         app.run()
         self.assertFalse(app.exception)
@@ -146,7 +149,11 @@ class DashboardPageTest(unittest.TestCase):
         self.assertIn(f"No budgets for {month_name(MONTH)}", text)
         self.assertIn("No transactions yet", text)
         self.assertEqual(len(app.get("plotly_chart")), 0)
-        self.assertEqual([b.label for b in app.main.button], ["Add transaction", "Add transaction", "Add an expense"])
+        self.assertEqual([b.label for b in app.main.button],
+                         ["Add transaction", "Add income", "Add an expense", "How do I save for a ₱1M car?",
+                          "How do I save ₱2M in 5 years?", "Where can I cut back this month?",
+                          "Add transaction", "Add an expense"])
+        self.assertIn("0 of 3 done", text)
         self.assertNotRegex(text, EMOJI)
 
 

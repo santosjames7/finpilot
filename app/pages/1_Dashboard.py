@@ -8,18 +8,22 @@ from html import escape
 import plotly.graph_objects as go
 import streamlit as st
 
+from add_form import add_transaction_form
+from chat import MAX_MESSAGE_CHARS, ask, conversation, latest_exchange, show_message
 from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from services.budgets import get_budget_status, month_start, next_month, to_money
 from services.dashboard import (
     compare_months,
     get_recent_transactions,
+    get_setup_progress,
     get_spending_by_category,
     get_summary,
 )
-from services.transactions import add_transaction, list_transactions
+from services.transactions import list_transactions
 from styles import ACCENT, BORDER, EXPENSE, MUTED, TEXT, card
 from ui import (
+    TRANSACTIONS_FILTER,
     budget_rows_html,
     card_title,
     change_html,
@@ -30,8 +34,6 @@ from ui import (
     month_name,
     month_picker,
     peso,
-    transaction_fields,
-    transaction_notice,
 )
 
 st.set_page_config(layout="wide")
@@ -51,24 +53,89 @@ def months_ending(month: date, count: int) -> list[date]:
 # --- Add transaction ------------------------------------------------------------
 
 
-@st.dialog("Add transaction")
+def after_add(notice: str) -> None:
+    st.session_state["dashboard_notice"] = notice
+
+
+# Closing it after "Save and add another" draws the figures again, with the new rows.
+@st.dialog("Add transaction", on_dismiss=lambda: forget_fields("add"))
 def add_dialog(client, user, kind: str = "expense") -> None:
-    kind, transaction_date, description, amount, category = transaction_fields("add", kind=kind)
-    if not st.button("Save", type="primary", width="stretch"):
+    add_transaction_form(client, user, "add", kind, on_saved=after_add)
+
+
+# --- Ask FinPilot ---------------------------------------------------------------
+
+# A click asks the question.
+ASK_EXAMPLES = [
+    "How do I save for a ₱1M car?",
+    "How do I save ₱2M in 5 years?",
+    "Where can I cut back this month?",
+]
+
+
+def ask_example(question: str) -> None:
+    st.session_state["dashboard_question"] = question
+
+
+@st.fragment
+def ask_section(client, user) -> None:
+    """A question and the latest answer, sharing the Assistant's conversation
+    (app/chat.py). A fragment: asking redraws only this card, not the page."""
+    with card("ask"):
+        card_title("Ask FinPilot", "Questions about your spending, budgets and goals, answered from your records.")
+        typed = st.chat_input("Ask about your money", max_chars=MAX_MESSAGE_CHARS, key="dashboard_ask")
+        example = st.session_state.pop("dashboard_question", None)
+        with st.container(horizontal=True, gap="small", key="ask_examples"):
+            for number, text in enumerate(ASK_EXAMPLES):
+                st.button(text, key=f"ask_example_{number}", on_click=ask_example, args=(text,))
+        question = (typed or example or "").strip()
+        # One place for the exchange: the question and a loading state replace the
+        # previous answer at once, and the new answer replaces them.
+        area = st.empty()
+        answered = True
+        if question:
+            with area.container():
+                show_message({"role": "user", "content": question})
+                with st.container():  # takes the old answer's place, so it is gone while loading
+                    answered = ask(client, user.id, question)
+        if answered:
+            with area.container():
+                for number, message in enumerate(latest_exchange(conversation())):
+                    show_message(message, f"dashboard_{number}")
+        st.page_link("pages/4_Assistant.py", label="Open full chat", icon=":material/forum:")
+
+
+# --- Getting started ------------------------------------------------------------
+
+SETUP_STEPS = [
+    ("income", "Record your income", "Add income"),
+    ("budget", "Set a monthly budget", "Set a budget"),
+    ("expense", "Record an expense", "Add an expense"),
+]
+
+
+def setup_section(client, user, progress: dict[str, bool]) -> None:
+    """A short checklist for a new account. Each step ticks off from the records
+    themselves, and the list goes away once all are done."""
+    if all(progress.values()):
         return
-    if transaction_date is None or amount is None:
-        st.error("Enter a date and an amount.")
-        return
-    try:
-        add_transaction(client, user.id, transaction_date, description, amount, kind, category)
-    except ValueError as error:
-        st.error(str(error))
-    except Exception as error:
-        st.error(f"Could not add the transaction: {error}")
-    else:
-        forget_fields("add")
-        st.session_state["dashboard_notice"] = transaction_notice("Added", kind, amount, category)
-        st.rerun()
+    with card("setup"):
+        done = sum(progress.values())
+        card_title("Get started", f"{done} of {len(SETUP_STEPS)} done. Each step ticks off once it is "
+                                  "in your records.")
+        for key, text, action in SETUP_STEPS:
+            finished = progress[key]
+            state = "done" if finished else "todo"
+            with st.container(horizontal=True, vertical_alignment="center", gap="small", key=f"step_{state}_{key}"):
+                icon = ":material/check_circle:" if finished else ":material/radio_button_unchecked:"
+                st.markdown(f"{icon} {text}")
+                st.space("stretch")
+                if finished:
+                    html('<span class="muted">Done</span>')
+                elif key == "budget":
+                    st.page_link("pages/3_Budgets.py", label=action, icon=":material/savings:")
+                elif st.button(action, icon=":material/add:", key=f"setup_{key}"):
+                    add_dialog(client, user, key)
 
 
 # --- Sections -------------------------------------------------------------------
@@ -140,23 +207,34 @@ def trend_section(client, user, trend: list[tuple[date, dict]], month: date) -> 
 def category_section(client, user, spending: dict, total: Decimal, month: date) -> None:
     with card("spending", height="stretch"):
         card_title("Spending by category",
-                   f"Largest first, as a share of {peso(total)} spent." if spending else "")
+                   f"Largest first, as a share of {peso(total)} spent. Select one to see its transactions."
+                   if spending else "")
         if not spending:
             html(f'<div class="muted empty">No expenses recorded in {month_name(month)}.</div>')
             if st.button("Add an expense", icon=":material/add:", key="empty_spending_add"):
                 add_dialog(client, user, "expense")
             return
-        rows = []
-        for category, amount in sorted(spending.items(), key=lambda item: item[1], reverse=True):
+        for number, (category, amount) in enumerate(
+                sorted(spending.items(), key=lambda item: item[1], reverse=True)):
             share = float(amount * 100 / total) if total else 0.0
-            rows.append(
-                '<div class="ledger-row"><div class="ledger-head">'
-                f'<span>{escape(category)}</span><span class="figure">{peso(amount)} '
-                f'<span class="muted">{share:.0f}%</span></span></div>'
-                f'<div class="bar"><div class="bar-fill" style="width:{share:.1f}%;background:{EXPENSE}">'
-                "</div></div></div>"
-            )
-        html("".join(rows))
+            with st.container(key=f"category_row_{number}", gap=None):
+                with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+                    clicked = st.button(category, type="tertiary", key=f"category_{number}",
+                                        help=f"See the {category} transactions of {month_name(month)}")
+                    st.space("stretch")
+                    html(f'<span class="figure">{peso(amount)} <span class="muted">{share:.0f}%</span></span>')
+                html(f'<div class="bar"><div class="bar-fill" style="width:{share:.1f}%;background:{EXPENSE}">'
+                     "</div></div>")
+            if clicked:
+                open_category(category, month)
+
+
+def open_category(category: str, month: date) -> None:
+    """Transactions, filtered to one category's expenses in the month."""
+    first = month_start(month)
+    st.session_state[TRANSACTIONS_FILTER] = {
+        "category": category, "start": first, "end": next_month(first) - timedelta(days=1)}
+    st.switch_page("pages/2_Transactions.py")
 
 
 def budget_section(budgets: list[dict], month: date) -> None:
@@ -240,6 +318,7 @@ try:
     comparison = compare_months(client, user.id, previous_month, month)
     trend = [(m, get_summary(client, user.id, m)) for m in months_ending(month, TREND_MONTHS)]
     # Balance: every recorded transaction up to the end of the month.
+    progress = get_setup_progress(client, user.id)
     rows = list_transactions(client, user.id, before=next_month(month_start(month)))
     balance = sum(
         (to_money(r["amount"]) * (1 if r["type"] == "income" else -1) for r in rows),
@@ -249,7 +328,9 @@ except Exception as error:
     st.error(f"Could not load your dashboard: {error}")
     st.stop()
 
+setup_section(client, user, progress)
 stats_section(balance, summary, comparison, month)
+ask_section(client, user)
 trend_section(client, user, trend, month)
 
 left, right = st.columns(2, gap="medium")

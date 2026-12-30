@@ -80,6 +80,20 @@ section[data-testid="stSidebar"] {{ width: 256px !important; min-width: 256px !i
 .goal-value.bad {{ color: {BAD}; }}
 @media (max-width: 640px) {{ .goal-grid {{ grid-template-columns: 1fr; }} }}
 
+/* Dashboard spending rows: the category is a quiet button that opens its transactions. */
+[class*="st-key-category_row_"] {{ padding: 4px 0 12px 0; border-bottom: 1px solid {TRACK}; }}
+[class*="st-key-category_row_"]:last-child {{ border-bottom: none; }}
+[class*="st-key-category_row_"] .figure {{ font-size: 0.9375rem; text-align: right; white-space: nowrap; }}
+[class*="st-key-category_row_"] .bar {{ margin-top: 0; }}
+
+/* Getting started: one row per step; a finished step is muted with a green tick. */
+[class*="st-key-step_"] {{ border-top: 1px solid {TRACK}; padding-top: 8px; min-height: 48px; }}
+[class*="st-key-step_done_"] [data-testid="stMarkdownContainer"] p {{ color: {MUTED}; }}
+[class*="st-key-step_done_"] span[role="img"] {{ color: {GOOD}; }}
+
+/* Ask FinPilot: examples under the question box. */
+.st-key-ask_examples {{ flex-wrap: wrap; }}
+
 /* Ledger rows: a name and figures, with a thin bar below (categories, budgets). */
 .ledger-row {{ padding: 12px 0; border-bottom: 1px solid {TRACK}; }}
 .ledger-row:last-child {{ border-bottom: none; }}

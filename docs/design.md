@@ -85,13 +85,25 @@ The visual direction and rules for FinPilot. The theme is in
 
 1. Title: the selected month, with the month selector and one primary
    "Add transaction" button that opens a dialog.
-2. Stat figures without icons or mini charts. Net cash flow is the most
+2. For a new account, a "Get started" card: record your income, set a monthly
+   budget, record an expense. Each step ticks off (a green tick, the text
+   muted, "Done") from the records themselves, not from clicks, and the card
+   goes away once all three are done.
+3. Stat figures without icons or mini charts. Net cash flow is the most
    prominent; income, expenses and balance follow. Each change is "vs last
    month".
-3. The cash-flow chart: the largest item on the page.
-4. Spending by category as a ranked list with thin bars.
-5. Budgets, with the "today" tick in the current month.
-6. Recent transactions.
+4. "Ask FinPilot": a question box, three example questions (a click asks
+   it), the latest question and answer with its goal card, and "Open full
+   chat". It shares the conversation with the Assistant page through
+   `app/chat.py`, so the same limits, plain links and number check apply. It is
+   a fragment: asking redraws only this card. While it loads, the question and
+   Streamlit's spinner take the previous answer's place.
+5. The cash-flow chart: the largest item on the page.
+6. Spending by category as a ranked list with thin bars. Each category name is
+   a quiet button that opens Transactions filtered to that category's
+   expenses in the selected month.
+7. Budgets, with the "today" tick in the current month.
+8. Recent transactions.
 
 Each section has an empty state with one action.
 
@@ -107,9 +119,17 @@ and the recent transactions drop the category column.
 - Columns: date, description, amount, category. The amount is signed
   (expenses with a minus), so the sign shows the type; amount comes before
   category so a phone shows it without scrolling sideways.
+- The Dashboard can open this page with the filters set to one category and
+  month; they are then the user's to change.
 - Edit and delete act on the selected row. Add and edit open a dialog; delete
   opens a confirmation that says it cannot be undone. After any change the
   selection is cleared, so it can never point at a different row.
+- The Add transaction dialog (shared with the Dashboard, `app/add_form.py`)
+  starts on today and on the last category saved for that type in this
+  session. "Save and add another" saves, keeps the dialog open with the date,
+  type and category kept and the description and amount empty, and closing the
+  dialog then redraws the page. After an expense, the notice says what is left
+  of that category's budget for the month, if it has one.
 - CSV import opens a dialog with the preview, the skipped duplicates and the
   rows with errors before anything is saved.
 - Stored text is shown in the table as typed, never as Markdown or HTML.
@@ -153,6 +173,8 @@ and the recent transactions drop the category column.
 - The logo (`app/assets/finpilot_logo.svg`) is the sidebar's `st.logo` when
   logged in, and a plain image on the login page: an `st.logo` would keep a
   sidebar open there.
+- The conversation and its display are in `app/chat.py`, shared by the
+  Dashboard and the Assistant page.
 - Shared pieces live in `app/ui.py` (`header_row`, `month_picker`, `card_title`,
   `transaction_fields`, `budget_rows_html`) and `app/styles.py` (`card`).
 - Verified in the browser at 1440px, 1024px and 375px, with data and with an

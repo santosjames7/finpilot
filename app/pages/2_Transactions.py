@@ -7,13 +7,13 @@ from datetime import date
 
 import streamlit as st
 
+from add_form import add_transaction_form
 from db.supabase_client import get_supabase_client
 from services.auth import current_user
 from services.budgets import to_money
 from services.transactions import (
     CATEGORIES,
     CSV_COLUMNS,
-    add_transaction,
     delete_transaction,
     import_transactions,
     list_transactions,
@@ -23,6 +23,7 @@ from services.transactions import (
 )
 from styles import card
 from ui import (
+    TRANSACTIONS_FILTER,
     card_title,
     forget_fields,
     header_row,
@@ -55,25 +56,14 @@ def clear_selection() -> None:
 # --- Dialogs --------------------------------------------------------------------
 
 
-@st.dialog("Add transaction")
+def after_add(notice: str) -> None:
+    clear_selection()  # rows move when one is added, so a kept selection could point at another
+    notify(notice)
+
+
+@st.dialog("Add transaction", on_dismiss=lambda: forget_fields("new"))
 def add_dialog(client, user) -> None:
-    kind, transaction_date, description, amount, category = transaction_fields("new")
-    if not st.button("Save", type="primary", width="stretch"):
-        return
-    if transaction_date is None or amount is None:
-        st.error("Enter a date and an amount.")
-        return
-    try:
-        add_transaction(client, user.id, transaction_date, description, amount, kind, category)
-    except ValueError as error:
-        st.error(str(error))
-    except Exception as error:
-        st.error(f"Could not add the transaction: {error}")
-    else:
-        forget_fields("new")
-        clear_selection()  # rows move when one is added, so a kept selection could point at another
-        notify(transaction_notice("Added", kind, amount, category))
-        st.rerun()
+    add_transaction_form(client, user, "new", on_saved=after_add)
 
 
 @st.dialog("Edit transaction")
@@ -205,10 +195,22 @@ def signed_amount(row: dict) -> str:
     return peso(amount if row["type"] == "income" else -amount)
 
 
+def apply_handoff() -> None:
+    """Set the filters the Dashboard asked for (a category and a month), once."""
+    wanted = st.session_state.pop(TRANSACTIONS_FILTER, None)
+    if not wanted:
+        return
+    category = wanted["category"]
+    st.session_state["filter_dates"] = (wanted["start"], wanted["end"])
+    st.session_state["filter_type"] = "expense"
+    st.session_state["filter_category"] = category if category in CATEGORIES["expense"] else "All"
+
+
 def filter_controls(transactions: list[dict]) -> list[dict]:
     """The filters on one row; returns the transactions that match them."""
+    apply_handoff()
     with st.container(horizontal=True, vertical_alignment="bottom", gap="small", key="filters"):
-        dates = st.date_input("Dates", value=(), format="YYYY-MM-DD", width=220, key="filter_dates")
+        dates = st.date_input("Dates", value=(), format="YYYY-MM-DD", width=244, key="filter_dates")
         kind = st.selectbox("Type", ["all", "income", "expense"], format_func=str.capitalize,
                             width=120, key="filter_type")
         kinds = list(CATEGORIES) if kind == "all" else [kind]

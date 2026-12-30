@@ -6,6 +6,9 @@ from decimal import ROUND_DOWN, Decimal
 
 import streamlit as st
 
+# The Dashboard sets this to {category, start, end} to open Transactions filtered.
+TRANSACTIONS_FILTER = "transactions_filter"
+
 
 def peso(value: Decimal) -> str:
     return f"{'-' if value < 0 else ''}₱{abs(value):,.2f}"
@@ -52,9 +55,12 @@ def header_row(key: str):
     return title_slot, actions
 
 
-def transaction_fields(prefix: str, row: dict | None = None, kind: str = "expense"):
+def transaction_fields(prefix: str, row: dict | None = None, kind: str = "expense",
+                       categories: dict | None = None, day: date | None = None):
     """The fields of a transaction, filled from row when editing one.
 
+    A new transaction starts on day (today if None), and on the category given
+    for its type in categories ({type: category}), if any.
     Returns (kind, date, description, amount, category). Keys start with prefix.
     """
     from services.transactions import CATEGORIES, MAX_AMOUNT
@@ -62,7 +68,7 @@ def transaction_fields(prefix: str, row: dict | None = None, kind: str = "expens
     kind = st.segmented_control("Type", ["expense", "income"], default=row["type"] if row else kind,
                                 required=True, format_func=str.capitalize, key=f"{prefix}_kind")
     transaction_date = st.date_input(
-        "Date", value=date.fromisoformat(row["transaction_date"]) if row else "today",
+        "Date", value=date.fromisoformat(row["transaction_date"]) if row else (day or "today"),
         min_value=date(1900, 1, 1), max_value=date(2100, 12, 31), format="YYYY-MM-DD", key=f"{prefix}_date")
     description = st.text_input("Description", value=(row["description"] or "") if row else "",
                                 placeholder="Optional", key=f"{prefix}_description")
@@ -70,7 +76,8 @@ def transaction_fields(prefix: str, row: dict | None = None, kind: str = "expens
                              value=float(row["amount"]) if row else None, step=0.01, format="%.2f",
                              key=f"{prefix}_amount")
     options = CATEGORIES[kind]
-    index = options.index(row["category"]) if row and row["category"] in options else 0
+    wanted = row["category"] if row else (categories or {}).get(kind)
+    index = options.index(wanted) if wanted in options else 0
     category = st.selectbox("Category", options, index=index, key=f"{prefix}_category_{kind}")
     return kind, transaction_date, description, amount, category
 
@@ -85,6 +92,20 @@ def transaction_notice(verb: str, kind: str, amount, category: str) -> str:
     from services.budgets import to_money
 
     return f"{verb} {peso(to_money(amount))} {'income' if kind == 'income' else 'expense'} in {category}."
+
+
+def budget_left_note(budgets: list[dict], category: str, month: date) -> str:
+    """What is left of category's budget in month, or "" if it has none.
+
+    budgets as services.budgets.get_budget_status returns them.
+    """
+    for budget in budgets:
+        if budget["category"] == category:
+            left = budget["limit"] - budget["spent"]
+            if left < 0:
+                return f"Over the {category} budget for {month_name(month)} by {peso(-left)}."
+            return f"{peso(left)} left of the {peso(budget['limit'])} {category} budget for {month_name(month)}."
+    return ""
 
 
 def change_html(item: dict, more_is_good: bool) -> str:

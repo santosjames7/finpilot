@@ -98,3 +98,19 @@ def get_recent_transactions(client, user_id: str, limit: int = 5) -> list[dict]:
         .execute()
         .data
     )
+
+
+def get_setup_progress(client, user_id: str) -> dict[str, bool]:
+    """Which first steps the account has done: any income, any budget, any expense."""
+
+    def any_row(table: str, **equal) -> bool:
+        query = client.table(table).select("id").eq("user_id", user_id)
+        for field, value in equal.items():
+            query = query.eq(field, value)
+        return bool(query.limit(1).execute().data)
+
+    return {
+        "income": any_row("transactions", type="income"),
+        "budget": any_row("budgets"),
+        "expense": any_row("transactions", type="expense"),
+    }
