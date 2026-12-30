@@ -108,6 +108,7 @@ database. The question sets are reported separately.
 | After fixes, same 24 questions | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](agent_evaluation_heldout.md) |
 | **Final agent, same 8 held-out questions** | PROMPT_F | 5/8 (62%) | 5 / 2 / 1 | [agent_evaluation_heldout_final.md](agent_evaluation_heldout_final.md) |
+| Follow-up after the percentage fix: held-out Q5 asked 3 times (not part of the score) | PROMPT_F | 3/3 | 3 / 0 / 0 | [heldout_q5_followup.md](heldout_q5_followup.md) |
 | Same 24 questions, scope rule added | PROMPT_E | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_e.md](agent_evaluation_e.md) |
 | Same 24 questions, goal planning added | PROMPT_F | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_f.md](agent_evaluation_f.md) |
 | Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](goal_evaluation_results.md) |
@@ -270,6 +271,17 @@ PROMPT_F over five runs, so these results flatter it.
   same correct 17.81 and showed it as "₱17.81" in its please-verify note, a
   peso amount that does not exist, so that answer was graded FAIL
   ([final held-out run](agent_evaluation_heldout_final.md)).
+  **Found by the held-out test and fixed afterwards.** The cause was
+  `17.81\%` in a LaTeX formula: the check skipped a number followed by `%`
+  or ` %`, but not by `\%`. It now leaves out percentages in every written
+  form (`%`, `\%`, LaTeX spacing, `\text{%}`, "percent", "per cent", "pct",
+  and the result of a formula that multiplies by 100); amounts marked with ₱
+  are always checked, also next to a percentage (`tests/test_amounts.py`).
+  The grader had the same blind spot and was fixed the same way; re-reading
+  all 160 saved answers changed no official grade. Held-out Q5 asked 3 more
+  times after the fix passed 3 of 3 with no note
+  ([follow-up check](heldout_q5_followup.md)); the official held-out score
+  stays 5/8 (5 / 2 / 1). Percentages themselves are still not verified.
 - **Each question mostly ran once.** Answers vary between runs. A few
   questions were run three extra times during the fixes (Q2, Q3 and Q12), but
   every graded score comes from one run per question.

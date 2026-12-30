@@ -57,6 +57,85 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(history_amounts(history), {D("29000.00")})
 
 
+# The held-out Q5 answer from the final agent (2026-12-30), before its note.
+# Its "17.81\%" was read as ₱17.81 and flagged.
+SAVED_Q5 = (
+    "This month, your income was ₱32,000.00, and your expenses were ₱5,700.00. The percentage of your "
+    "income that you spent is:\n\n\\[\n\\text{Percentage spent} = \\left( \\frac{5700}{32000} \\right) "
+    "\\times 100 \\approx 17.81\\%\n\\]\n\nYou spent approximately **17.81%** of your income this month."
+)
+Q5_TOOL = '{"month_b": {"income": "32000.00", "expenses": "5700.00", "net_cash_flow": "26300.00"}}'
+
+
+class PercentageTest(unittest.TestCase):
+    """A percentage is never read, checked or shown as a peso amount."""
+
+    def test_saved_q5_answer_has_no_percentage_amount(self):
+        self.assertEqual(amounts_in_answer(SAVED_Q5), {D("32000.00"), D("5700.00")})
+        self.assertEqual(unsupported_amounts(SAVED_Q5, [Q5_TOOL]), [])
+
+    def test_percentage_formats(self):
+        for text in ["17.81%", "17.81 %", "17.81\\%", "17.81 \\%", "17.81\\,\\%", "17.81\\ \\%",
+                     "17.81~\\%", "17.81 \\text{%}", "17.81\\mathrm{\\%}", "17.81％", "17.81 percent",
+                     "17.81 Percent", "17.81percent", "17.81 per cent", "17.81 pct",
+                     "17.81 percentage points", "\\( 17.81\\% \\)", "$17.81\\%$", "1,234.50%",
+                     "\\frac{5700}{32000} \\times 100 \\approx 17.81",
+                     "\\left( \\frac{5700}{32000} \\right) \\times 100 = 17.81",
+                     "(5,700 / 32,000) × 100 = 17.81", "5700/32000 * 100 ≈ 17.81",
+                     "5700 / 32000 x 100 = 17.81"]:
+            with self.subTest(text=text):
+                found = amounts_in_answer(f"You spent {text} of your income.")
+                self.assertNotIn(D("17.81"), found)
+                self.assertNotIn(D("1234.50"), found)
+
+    def test_peso_amounts_beside_a_percentage_are_still_checked(self):
+        sources = ['{"amount": "29000.00", "income": "32000.00"}']
+        for text in ["₱30,000 (93.75% of income)", "30,000.00, about 93.75% of income",
+                     "93.75% of income, ₱30,000.00", "₱30,000.00 \\%", "PHP 30,000 or 93.75 percent",
+                     "30,000.00 \\times 100 = 5,000.00", "\\frac{30000.00}{32000.00} \\times 100 \\approx 93.75\\%"]:
+            with self.subTest(text=text):
+                self.assertIn(D("30000.00"), unsupported_amounts(text, sources))
+
+    def test_amount_marked_as_pesos_is_checked_even_with_a_percent_sign(self):
+        self.assertEqual(amounts_in_answer("₱17.81%"), {D("17.81")})
+        self.assertEqual(amounts_in_answer("17.81 pesos (17.81%)"), {D("17.81")})
+
+    def test_thousands_after_times_100_is_still_an_amount(self):
+        self.assertEqual(amounts_in_answer("50 x 100 = 5,000.00"), {D("5000.00")})
+
+    def test_per_centimetre_is_not_a_percentage(self):
+        self.assertEqual(amounts_in_answer("17.81 per centimetre"), {D("17.81")})
+
+
+
+class GraderPercentageTest(unittest.TestCase):
+    """scripts/grade_evaluation.py reads percentages the same way, independently."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HERE.parent / "scripts"))
+        import grade_evaluation
+        cls.found = staticmethod(grade_evaluation.found_numbers)
+
+    def test_saved_q5_answer(self):
+        amounts, percents, _ = self.found(SAVED_Q5)
+        self.assertEqual(amounts, {D("32000"), D("5700")})
+        self.assertEqual(percents, {D("17.81")})
+
+    def test_percentage_formats_are_percentages(self):
+        for text in ["17.81\\%", "17.81 \\%", "17.81\\,\\%", "17.81 \\text{%}", "17.81％", "17.81 percent",
+                     "17.81 per cent", "17.81 pct", "\\frac{5700}{32000} \\times 100 \\approx 17.81"]:
+            with self.subTest(text=text):
+                self.assertNotIn(D("17.81"), self.found(f"You spent {text}.")[0])
+
+    def test_amounts_are_still_amounts(self):
+        for text in ["₱30,000 (93.75\\%)", "30,000.00, about 93.75% of income", "₱17.81%",
+                     "50 x 100 = 30,000.00", "⚠️ Please verify: I could not match ₱17.81 to your records."]:
+            with self.subTest(text=text):
+                amounts = self.found(text)[0]
+                self.assertTrue(amounts & {D("30000"), D("17.81")}, text)
+
+
 class AmountCheckInAgentTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -102,6 +181,31 @@ class AmountCheckInAgentTest(unittest.TestCase):
         self.assertTrue(result["answer"].startswith("Still ₱30,000.00, sorry."))
         self.assertIn("Please verify", result["answer"])
         self.assertIn("₱30,000.00", result["answer"].split("Please verify")[1])
+        self.assertEqual(result["unverified"], ["30000.00"])
+
+    def test_saved_q5_answer_gets_no_retry_and_no_note(self):
+        model = scripted(
+            AIMessage("", tool_calls=[call("compare_monthly_spending", {"month_a": "2026-11", "month_b": "2026-12"},
+                                           "c1")]),
+            AIMessage(SAVED_Q5.replace("₱32,000.00", "₱29,000.00").replace("₱5,700.00", "₱450.00")
+                      .replace("5700", "450").replace("32000", "29000")),
+        )
+        result = self.ask(model, question="What percentage of my income did I spend this month?")
+        self.assertEqual(len(model.seen), 2)  # no retry
+        self.assertEqual(result["unverified"], [])
+        self.assertNotIn("Please verify", result["answer"])
+        self.assertNotIn("₱17.81", result["answer"])
+
+    def test_invented_30000_beside_a_percentage_still_gets_a_note(self):
+        model = self.lookup("Your ₱30,000 salary is 93.75\\% of your income.",
+                            "Your 30,000.00 salary, \\( 93.75\\% \\) of income.")
+        result = self.ask(model)
+        self.assertEqual(len(model.seen), 3)
+        self.assertIn("₱30,000.00", model.seen[2][-1].content)
+        self.assertNotIn("93.75", model.seen[2][-1].content)
+        note = result["answer"].split("Please verify")[1]
+        self.assertIn("₱30,000.00", note)
+        self.assertNotIn("93.75", note)
         self.assertEqual(result["unverified"], ["30000.00"])
 
     def test_supported_answer_is_not_retried(self):

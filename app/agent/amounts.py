@@ -15,6 +15,14 @@ What counts as a peso amount in an answer:
   1,500,000 and 500,000), so "2M", "2 million", "₱2,000,000" and
   "2,000,000" are the same amount, in answers and in the data.
 Plain numbers such as counts, years and percentages are not checked.
+
+Percentages are never read as peso amounts, in any of these forms: 17.81%,
+17.81 %, 17.81\\%, 17.81\\,\\%, 17.81 \\text{%}, 17.81％, "17.81 percent",
+"17.81 per cent", "17.81 pct", and the result of a LaTeX or plain formula
+that multiplies by 100 (\\times 100 \\approx 17.81). A number marked as
+pesos (₱, PHP, pesos) is always checked, even next to a percentage, and so
+is any number with thousands separators after "x 100 =". Percentages
+themselves are not verified.
 """
 
 import json
@@ -33,6 +41,20 @@ _MONEY_LIKE = re.compile(
     r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2})(?![\d%]|\.\d|\s?%)"
 )
 _ANY_NUMBER = re.compile(_NUMBER)
+# Space, including LaTeX spacing (\\, \\; \\: \\! "\\ " ~), between a number and its
+# percent sign.
+_GAP = r"(?:\s|\\[,;:! ]|~)*"
+_PERCENT = re.compile(
+    rf"(?<![\d.,])({_NUMBER}){_GAP}"
+    r"(?:\\*%|％|\\(?:text|mathrm|textrm)\{\s*\\*%\s*\}|(?i:per\s?cent(?:age)?s?\b|pct\b))"
+)
+# The result of "... x 100 = 17.81": a percentage worked out in a formula,
+# even when the percent sign is left off. Only a plain number without
+# thousands separators counts, so "x 100 = 5,000.00" is still checked.
+_TIMES_100 = re.compile(
+    r"(?:\\times|\\cdot|×|\*|\bx)\s*100\s*(?:\\right\)|\))?\s*"
+    r"(?:=|\\approx|≈|\\simeq)\s*(\d+(?:\.\d+)?)(?![\d,])"
+)
 ZERO = Decimal("0.00")
 
 
@@ -53,11 +75,26 @@ def expand_scaled(text: str) -> str:
     return SCALED_AMOUNT.sub(full, text)
 
 
+def _blank(text: str, pattern: re.Pattern) -> str:
+    """Replace the number (group 1) of each match with spaces, by position."""
+    chars = list(text)
+    for match in pattern.finditer(text):
+        start, end = match.span(1)
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
+def without_percentages(text: str) -> str:
+    """The text with the number of every percentage blanked out."""
+    return _blank(_blank(text, _PERCENT), _TIMES_100)
+
+
 def amounts_in_answer(text: str) -> set[Decimal]:
-    """The peso amounts an answer states."""
+    """The peso amounts an answer states. Percentages are never included."""
     text = expand_scaled(text)
-    found = {a or b for a, b in _MARKED.findall(text)} | set(_MONEY_LIKE.findall(text))
-    return {value for value in map(normalize, found) if value is not None}
+    marked = {a or b for a, b in _MARKED.findall(text)}  # always checked, even beside a %
+    money_like = set(_MONEY_LIKE.findall(without_percentages(text)))
+    return {value for value in map(normalize, marked | money_like) if value is not None}
 
 
 def amounts_in_data(text: str) -> set[Decimal]:

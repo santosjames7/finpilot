@@ -491,14 +491,41 @@ def percent_forms(value: Decimal) -> set[Decimal]:
 # --- Automatic fact check --------------------------------------------------------
 
 AMOUNT = re.compile(r"₱\s?-?([\d,]+(?:\.\d+)?)|(?<![\w.,-])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2})(?![\d%])")
-PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s?%")
+# A percentage in any written form: 17.81%, 17.81 %, 17.81\% (LaTeX, also with
+# LaTeX spacing), 17.81 \text{%}, 17.81％, "17.81 percent", "per cent", "pct".
+# Written independently of app/agent/amounts.py, so the grader is not the
+# app's own check.
+PERCENT = re.compile(
+    r"(?<![\d.,])(\d+(?:\.\d+)?)(?:\s|\\[,;:! ]|~)*"
+    r"(?:\\*%|％|\\(?:text|mathrm|textrm)\{\s*\\*%\s*\}|(?i:per\s?cent(?:age)?s?\b|pct\b))"
+)
+# The result of a formula that multiplies by 100 ("... \times 100 \approx
+# 17.81"), a percentage even without the sign. Plain numbers only, so
+# "x 100 = 5,000.00" is still read as an amount.
+TIMES_100 = re.compile(
+    r"(?:\\times|\\cdot|×|\*|\bx)\s*100\s*(?:\\right\)|\))?\s*(?:=|\\approx|≈|\\simeq)\s*(\d+(?:\.\d+)?)(?![\d,])"
+)
 LONG_DATE = re.compile(r"(" + "|".join(MONTHS) + r") (\d{1,2}), (\d{4})")
 ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
 
+def blank_percentages(text: str) -> str:
+    """The text with the number of every percentage replaced by spaces."""
+    chars = list(text)
+    for pattern in (PERCENT, TIMES_100):
+        for match in pattern.finditer(text):
+            start, end = match.span(1)
+            chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
 def found_numbers(answer: str) -> tuple[set, set, set]:
-    amounts = {Decimal((a or b).replace(",", "")) for a, b in AMOUNT.findall(answer)}
-    percents = {Decimal(p).normalize() for p in PERCENT.findall(answer)}
+    # Amounts marked with ₱ always count; an unmarked number never counts as an
+    # amount when it is a percentage.
+    marked = {a for a, _ in AMOUNT.findall(answer) if a}
+    unmarked = {b for _, b in AMOUNT.findall(blank_percentages(answer)) if b}
+    amounts = {Decimal(x.replace(",", "")) for x in marked | unmarked}
+    percents = {Decimal(p.replace(",", "")).normalize() for p in PERCENT.findall(answer)}
     dates = {date(int(y), MONTHS[m], int(d)) for m, d, y in LONG_DATE.findall(answer)}
     dates |= {date(int(y), int(m), int(d)) for y, m, d in ISO_DATE.findall(answer)}
     return {a.normalize() for a in amounts}, percents, dates

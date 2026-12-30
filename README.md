@@ -447,6 +447,7 @@ answers worked out from the database.
 | After fixes, same 24 | PROMPT_D | 23/24 (96%) | 23 / 1 / 0 | [agent_evaluation_after.md](docs/agent_evaluation_after.md) |
 | Held-out, 8 new questions | PROMPT_D | 5/8 (62%) | 5 / 3 / 0 | [agent_evaluation_heldout.md](docs/agent_evaluation_heldout.md) |
 | **Final agent, same 8 held-out questions** | PROMPT_F | **5/8 (62%)** | 5 / 2 / 1 | [agent_evaluation_heldout_final.md](docs/agent_evaluation_heldout_final.md) |
+| Follow-up after the percentage fix: held-out Q5 asked 3 times (not part of the score) | PROMPT_F | 3/3 | 3 / 0 / 0 | [heldout_q5_followup.md](docs/heldout_q5_followup.md) |
 | Goal planning, 10 goal questions | PROMPT_F | 7/10 (70%) | 7 / 2 / 1 | [goal_evaluation_results.md](docs/goal_evaluation_results.md) |
 | **Final agent, same 24, traced** | PROMPT_F | **22/24 (92%)** | 22 / 2 / 0 | [agent_evaluation_final.md](docs/agent_evaluation_final.md) |
 | **Final agent, 6 failure scenarios** | PROMPT_F | **5/6 graceful** after one fix (4/6 before) | 5 / 1 / 0 | [failure_scenarios.md](docs/failure_scenarios.md) |
@@ -454,7 +455,11 @@ answers worked out from the database.
 The 24 questions were used to find the faults that were then fixed, so the
 held-out score is the better guide to new questions: 5/8 both times. On the
 final agent Q4 improved, while Q5's correct 17.81% got a FAIL because the
-amount check's note showed it as "₱17.81".
+amount check read `17.81\%` in a LaTeX formula as pesos and its note showed
+"₱17.81". The held-out test found this and it was fixed afterwards; the
+official score stays 5/8. In a follow-up check, Q5 asked 3 more times
+passed 3 of 3 with no note
+([heldout_q5_followup.md](docs/heldout_q5_followup.md)).
 
 ### Metrics, baseline against the final agent
 
@@ -490,10 +495,13 @@ evaluation: [evaluation.md](docs/evaluation.md).
 
 - **The amount check is strict and narrow.** It flags correct sums and
   averages that no tool returned (for example a correct ₱1,100 category
-  total). It is not meant to check percentages, yet it can flag one and
-  show it as a peso amount (held-out Q5 on the final agent: "I could not
-  match ₱17.81"). It cannot tell whether a real amount belongs to the right
-  period or transaction.
+  total). It cannot tell whether a real amount belongs to the right period
+  or transaction.
+- **Percentages are not verified.** The held-out test found the amount
+  check reading a percentage written as `17.81\%` (LaTeX) as a peso amount
+  and showing "₱17.81" in its note. That was fixed afterwards: percentages
+  in every written form are now left out of the check, while amounts marked
+  with ₱ are always checked. But a wrong percentage is still not caught.
 - **Answers vary between runs.** Each graded score comes from one run per
   question. The same agent scored 23/24 and 22/24 on two runs a week apart.
 - **"What should I fix" answers are general.** Q23 gets correct figures but
