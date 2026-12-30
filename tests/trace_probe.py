@@ -44,6 +44,12 @@ class Capture(BaseHTTPRequestHandler):
 
 
 def main():
+    # The test helpers import tests/no_tracing.py, which switches tracing off
+    # for the test suite. This probe sends traces only to the local capture
+    # server below, so it imports them first and then switches tracing back on.
+    from test_agent_loop import call, scripted
+    from langsmith.run_trees import configure
+
     capture = ThreadingHTTPServer(("127.0.0.1", 0), Capture)
     threading.Thread(target=capture.serve_forever, daemon=True).start()
     for name in list(os.environ):
@@ -59,6 +65,7 @@ def main():
         # Uncompressed uploads, so the test can search the raw bodies.
         LANGSMITH_DISABLE_RUN_COMPRESSION="true",
     )
+    configure(enabled=None)  # undo no_tracing's global switch: the variables above decide
 
     import agent.graph as graph
     from datetime import date
@@ -70,7 +77,6 @@ def main():
     from agent.tracing import installed_client
     from fake_supabase import FakeSupabase
     from services.transactions import add_transaction
-    from test_agent_loop import call, scripted
 
     graph.ENV_FILE = HERE / "no-such.env"  # never read the real .env
     fake = FakeSupabase()

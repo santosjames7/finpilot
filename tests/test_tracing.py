@@ -13,6 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import no_tracing  # noqa: E402,F401  (before any app import: tracing off in tests)
 
 from agent.tracing import PLACEHOLDER, redact, tracing_problems, tracing_requested  # noqa: E402
 
@@ -140,6 +142,69 @@ class TracedRunTest(unittest.TestCase):
     def test_user_answer_unchanged(self):
         self.assertEqual(self.result["answer"], f"You spent ₱9,876.54 on food, all of it on {DESCRIPTION}.")
         self.assertEqual(self.result["tools"][0]["name"], "get_transactions")
+
+
+# Run in a fresh process, because LangSmith reads its settings once per process.
+# The .env file it loads is a temporary one with tracing on, so the real .env
+# is never read and nothing is sent anywhere.
+SUITE_PROBE = """
+import json, os, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+if sys.argv[4] == "test suite":
+    import no_tracing
+from dotenv import load_dotenv
+from langsmith.utils import tracing_is_enabled
+load_dotenv(sys.argv[3])  # as build_agent() does with the project's .env
+from agent.tracing import tracing_requested
+print(json.dumps({"requested": tracing_requested(), "langsmith": bool(tracing_is_enabled())}))
+"""
+
+
+class TestSuiteTracingOffTest(unittest.TestCase):
+    """Tracing is off in the test suite whatever .env says, and on elsewhere."""
+
+    def probe(self, how: str) -> dict:
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / ".env"
+            env_file.write_text("LANGSMITH_TRACING=true\nLANGSMITH_AGENT_ID=finpilot\n"
+                                "LANGSMITH_AGENT_ENVIRONMENT=local\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGCHAIN_", "LANGSMITH_"))}
+            done = subprocess.run(
+                [sys.executable, "-W", "ignore", "-c", SUITE_PROBE, str(HERE.parent / "app"), str(HERE),
+                 str(env_file), how],
+                capture_output=True, text=True, encoding="utf-8", env=env, timeout=60,
+            )
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_off_in_the_test_suite_even_with_tracing_on_in_env_file(self):
+        self.assertEqual(self.probe("test suite"), {"requested": False, "langsmith": False})
+
+    def test_on_for_the_app_and_scripts(self):
+        # Without no_tracing, as in the app and the evaluation scripts, .env decides.
+        self.assertEqual(self.probe("app"), {"requested": True, "langsmith": True})
+
+    def test_off_in_this_process(self):
+        from langsmith.utils import tracing_is_enabled
+        self.assertFalse(tracing_requested())
+        self.assertFalse(tracing_is_enabled())
+
+    def test_every_test_file_imports_it_before_any_app_code(self):
+        app_import = ("from agent", "import agent", "from chat", "import chat", "from services", "from db",
+                      "import events", "from events", "from ui", "import ui", "from safe_markdown",
+                      "from login", "from fake_supabase", "from test_", "import test_")
+        for path in sorted(HERE.glob("test_*.py")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            guard = [n for n, line in enumerate(lines) if line.startswith("import no_tracing")]
+            first_app = next((n for n, line in enumerate(lines) if line.startswith(app_import)), len(lines))
+            self.assertEqual(len(guard), 1, path.name)
+            self.assertLess(guard[0], first_app, path.name)
+
+    def test_app_and_scripts_never_import_it(self):
+        root = HERE.parent
+        for path in [*root.glob("app/**/*.py"), *root.glob("scripts/*.py")]:
+            self.assertNotIn("no_tracing", path.read_text(encoding="utf-8"), path)
 
 
 if __name__ == "__main__":

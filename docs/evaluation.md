@@ -104,7 +104,27 @@ run's 24 traces and the 6 failure-scenario traces reached LangSmith; read
 back, none contains an amount, a transaction description or the injected
 text, and only the deliberate LLM-down scenario ended in an error.
 [`evaluation_metrics.md`](evaluation_metrics.md) has every metric for every
-run with saved answers, how each is measured, and what it means:
+run with saved answers, how each is measured, and what it means.
+
+LangSmith keeps traces for 14 days, so the screenshots below, taken on
+2026-12-30, are the saved evidence. The traces themselves will expire.
+
+![LangSmith run list: every row shows "human: [redacted]" and "ai: [redacted]", with a latency between 0.52 s and 10.26 s](images/trace_list.png)
+
+*Redacted runs with their response times: the agent checks of the security
+test on Dec 30, 7:51–7:52 PM. Inputs and outputs show only `[redacted]`. The
+latency column gives each question's response time, and the 0.52 s run is
+the tool-call cap check with a stand-in model (0 tokens).*
+
+![One traced question: agent, tools (analyze_spending), agent, check, with timings and token counts](images/trace_steps.png)
+
+*One question from the Dec 30 evaluation (Q10, "Break down my spending by
+category this month", 4.09 s). The model asked for `analyze_spending` for
+2026-12 (0.24 s), then answered (2.63 s), and the amount check passed
+(`unverified: []`). The question, the answer and every amount are
+redacted. Categories and shares stay visible.*
+
+The metrics:
 
 | Metric | Baseline (PROMPT_B) | Final (PROMPT_F) |
 |---|---|---|

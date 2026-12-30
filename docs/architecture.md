@@ -44,6 +44,25 @@ or an amount in any wording, which pattern matching cannot catch reliably.
   gets the answer and tool results directly from the agent run, not from
   LangSmith.
 
+**What a trace looks like.** Two screenshots from the final evaluation on
+2026-12-30. LangSmith keeps traces for 14 days, so these screenshots are the
+saved evidence; the traces themselves will expire.
+
+![The analyze_spending tool run: input month 2026-12; output with total_expenses and every "spent" as "[redacted]", categories and share percentages visible](images/trace_tool.png)
+
+*Redaction in a tool result (Q10). The argument `month: 2026-12` is kept. In
+the output, `total_expenses` and every category's `spent` are `[redacted]`,
+while the category names and `share_of_expenses_percent` stay visible.*
+
+![A tools step with compare_monthly_spending and get_budget_status side by side, then one agent step that writes the answer](images/trace_multi_tool.png)
+
+*One question from the Dec 30 evaluation. The model requested two tools in a
+single step, then combined both results into one answer.* (Q23, "Compare my
+spending and my budgets and tell me what to fix", 11.14 s:
+`compare_monthly_spending` for 2026-11 and 2026-12 and `get_budget_status`
+for 2026-12 ran in one tools step, then a single agent step wrote the
+answer.)
+
 **Limits.**
 
 - Only run inputs and outputs pass through the anonymizer. The error text of
@@ -59,6 +78,21 @@ or an amount in any wording, which pattern matching cannot catch reliably.
   `.env.example`). The old `LANGCHAIN_*` names are not used, but they still
   switch on redaction, because the LangSmith SDK would trace on them; a
   warning says what to rename.
+
+**Tracing is off in the test suite.** The unit tests use scripted models,
+and their runs must not reach the real LangSmith project. Every test file
+first imports [`tests/no_tracing.py`](../tests/no_tracing.py). It sets every
+LangSmith tracing switch to `false` before any app code runs, and since
+`load_dotenv` never overrides a set variable, `LANGSMITH_TRACING=true` in
+`.env` has no effect there. It also turns LangSmith's global switch off.
+The app and the scripts in `scripts/` never import it, so they trace as
+`.env` says. `tests/test_tracing.py` checks all of this in fresh processes
+with a temporary `.env` that turns tracing on. It also checks that every
+test file imports the guard before any app import. The one deliberate
+exception is the redaction probe below, which switches tracing back on but
+sends only to a local capture server. Before this guard, a full test run
+sent over 100 runs to the real project (2026-12-30, 11:55–11:56 UTC); a run
+with the guard sent none.
 
 **Test.** [`tests/test_tracing.py`](../tests/test_tracing.py) traces one agent
 turn to a local capture server (no real LangSmith) and checks that the

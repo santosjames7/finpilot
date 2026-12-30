@@ -9,6 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "app"), str(HERE)]
+import no_tracing  # noqa: E402,F401  (before any app import: tracing off in tests)
 
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 

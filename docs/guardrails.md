@@ -115,6 +115,9 @@ rule or code detects a question where it should. Future work:
   On 2026-12-30, the 30 traces of the final evaluation were read back from
   LangSmith: none contained an amount, a description or the injected text
   ([evaluation.md](evaluation.md)).
+- **No traces from the test suite**: `tests/no_tracing.py` switches tracing
+  off for every test, whatever `.env` says, so test runs with scripted models
+  never reach LangSmith ([architecture.md](architecture.md)).
 - **Settings warnings** (`tracing_problems()`) name the variable and never
   print its value. The security test reports file names only, never secret
   values.
