@@ -4,6 +4,12 @@ The visual direction and rules for FinPilot. The theme is in
 `.streamlit/config.toml`; the few rules Streamlit's theme cannot express are in
 `app/styles.py`. Prefer a theme or layout option over new CSS.
 
+These rules follow the design guide ["unslop"](https://github.com/heydamir/unslop)
+by Damir Sokolovsky, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The hero image on
+the landing page (`app/assets/finpilot_hero.png`) is an original illustration
+made with Claude.
+
 ## Direction
 
 - **Product:** helps people track spending in pesos and stay within monthly
